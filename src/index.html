@@ -150,6 +150,25 @@
               </button>
             </div>
 
+            <div class="setting-card setting-inline">
+              <div class="setting-text">
+                <div class="setting-label">边缘吸附隐藏</div>
+                <div class="setting-desc">窗口拖到屏幕左、右、上边缘时自动滑出隐藏，鼠标移到对应边缘再滑入弹出。</div>
+              </div>
+              <button id="edgeSnapToggle" class="switch" role="switch" aria-checked="true" title="切换边缘吸附隐藏">
+                <i></i>
+              </button>
+            </div>
+
+            <div class="setting-card">
+              <div class="setting-label">吸附后露出像素</div>
+              <div class="setting-desc">隐藏后仍露出的窗口宽度，默认 2。设为 0 时窗口完全隐藏，把鼠标移到屏幕对应边缘仍可唤出。</div>
+              <div class="setting-inline">
+                <input id="edgeSnapReveal" class="setting-input" type="number" min="0" max="500" step="1" inputmode="numeric" />
+                <span class="setting-unit">px</span>
+              </div>
+            </div>
+
             <div class="setting-card">
               <div class="setting-label">数据备份</div>
               <div class="setting-desc">导出 data.json 与数据目录内的图片为 zip；导入会覆盖当前数据，并自动保留 data.json.bak。</div>

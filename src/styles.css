@@ -223,6 +223,69 @@ svg {
   background: transparent;
 }
 
+/* 材质只跟随系统明暗，不能用主题的 colorScheme 推断背景；系统主题与主题明暗不一致时，覆盖文字和控件配色。 */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme-scheme="light"][data-window-material]:not([data-window-material="none"]) {
+    color-scheme: dark !important;
+    --ink: #f2e8f4 !important;
+    --ink-soft: #b8b1bc !important;
+    --line: rgba(255, 255, 255, 0.14) !important;
+    --card: rgba(255, 255, 255, 0.06) !important;
+    --stroke: rgba(255, 255, 255, 0.16) !important;
+    --surface: rgba(255, 255, 255, 0.07) !important;
+    --surface-strong: rgba(255, 255, 255, 0.13) !important;
+    --popover-bg: rgba(30, 28, 33, 0.97) !important;
+    --shadow: 0 26px 60px rgba(0, 0, 0, 0.55) !important;
+    --tint: rgba(255, 255, 255, 0.07) !important;
+    --tint-strong: rgba(255, 255, 255, 0.12) !important;
+    --switch-off: rgba(255, 255, 255, 0.22) !important;
+    --scroll-thumb: rgba(255, 255, 255, 0.2) !important;
+    --scroll-thumb-hover: rgba(255, 255, 255, 0.32) !important;
+    --code-bg: rgba(0, 0, 0, 0.28) !important;
+    --code-head: rgba(255, 255, 255, 0.06) !important;
+    --code-text: #e9def0 !important;
+    --token-keyword: #f0a6c8 !important;
+    --token-string: #a8d8b9 !important;
+    --token-number: #f2c98a !important;
+    --token-comment: #a99bae !important;
+    --token-fn: #9fc6f5 !important;
+    --token-tag: #f0a6c8 !important;
+    --token-attr: #f2c98a !important;
+    --token-bool: #c7a8f0 !important;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme-scheme="dark"][data-window-material]:not([data-window-material="none"]) {
+    color-scheme: light !important;
+    --ink: #2f2b31 !important;
+    --ink-soft: #6f6872 !important;
+    --line: rgba(40, 30, 45, 0.14) !important;
+    --card: rgba(255, 255, 255, 0.38) !important;
+    --stroke: rgba(255, 255, 255, 0.65) !important;
+    --surface: rgba(255, 255, 255, 0.42) !important;
+    --surface-strong: rgba(255, 255, 255, 0.7) !important;
+    --popover-bg: rgba(252, 250, 253, 0.97) !important;
+    --shadow: 0 26px 60px rgba(40, 30, 45, 0.22) !important;
+    --tint: rgba(40, 30, 45, 0.06) !important;
+    --tint-strong: rgba(40, 30, 45, 0.12) !important;
+    --switch-off: rgba(40, 30, 45, 0.22) !important;
+    --scroll-thumb: rgba(40, 30, 45, 0.25) !important;
+    --scroll-thumb-hover: rgba(40, 30, 45, 0.4) !important;
+    --code-bg: rgba(255, 255, 255, 0.68) !important;
+    --code-head: rgba(255, 255, 255, 0.5) !important;
+    --code-text: #2f2b31 !important;
+    --token-keyword: #a0357a !important;
+    --token-string: #2f7a4f !important;
+    --token-number: #a4601c !important;
+    --token-comment: #8a7c91 !important;
+    --token-fn: #3f5f9e !important;
+    --token-tag: #a0357a !important;
+    --token-attr: #8a5a1e !important;
+    --token-bool: #7b3f9e !important;
+  }
+}
+
 .app::after {
   content: "松开鼠标插入文件路径";
   position: absolute;
@@ -1134,6 +1197,26 @@ body.settings-open .pane {
 
 .setting-select option {
   background: var(--popover-bg);
+}
+
+.setting-input {
+  width: 96px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.setting-input:focus {
+  border-color: var(--plum-2);
+}
+
+.setting-unit {
+  font-size: 11px;
+  color: var(--ink-soft);
 }
 
 .btn-soft {

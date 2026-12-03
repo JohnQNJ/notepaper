@@ -1,6 +1,21 @@
 (function () {
   "use strict";
 
+  // 启动耗时标记：相对 navigationStart，可通过 window.__startupTiming 读取。
+  const startupTiming = {};
+  window.__startupTiming = startupTiming;
+  function markStartup(name) {
+    startupTiming[name] = Math.round(performance.now() * 10) / 10;
+  }
+  markStartup("mainScript");
+  try {
+    new PerformanceObserver((list) => {
+      list.getEntries().forEach((entry) => markStartup(entry.name));
+    }).observe({ type: "paint", buffered: true });
+  } catch (error) {
+    // 不支持 paint 观察的环境忽略
+  }
+
   const tauri = window.__TAURI__ || {};
   const invoke = tauri.core && tauri.core.invoke;
   const appWindow = tauri.window && tauri.window.getCurrentWindow ? tauri.window.getCurrentWindow() : null;
@@ -71,6 +86,8 @@
     imagesDirText: $("#imagesDirText"),
     windowMaterial: $("#windowMaterial"),
     alwaysOnTopToggle: $("#alwaysOnTopToggle"),
+    edgeSnapToggle: $("#edgeSnapToggle"),
+    edgeSnapReveal: $("#edgeSnapReveal"),
     noteTitle: $("#noteTitle"),
     preview: $("#preview"),
     editor: $("#editor"),
@@ -114,6 +131,8 @@
       alwaysOnTop: false,
       theme: "sakura",
       windowMaterial: "none",
+      edgeSnapEnabled: true,
+      edgeSnapReveal: 2,
     },
   };
 
@@ -122,6 +141,8 @@
   let saveTimer = 0;
   let hintTimer = 0;
   let activeTab = "note";
+  let pasteAsPlainTextRequested = false;
+  let plainPasteTimer = 0;
 
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const now = () => Date.now();
@@ -484,13 +505,16 @@
     text = text.replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_m, alt, url) => {
       return '<img alt="' + alt + '" src="' + imageSrc(url) + '" />';
     });
-    text = text.replace(/\[([^\]]+)\]\(([^)]*)\)/g, (_m, label, url) => {
-      return '<a href="' + url.trim().replace(/^<|>$/g, "") + '">' + label + "</a>";
+    text = text.replace(/\[((?:\\.|[^\]])+)\]\(((?:\\.|[^)])*)\)/g, (_m, label, url) => {
+      const href = url.trim().replace(/^<|>$/g, "").replace(/\\([\\()])/g, "$1");
+      const textLabel = label.replace(/\\([\\[\]])/g, "$1");
+      return '<a href="' + href + '">' + textLabel + "</a>";
     });
     text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
     text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    text = text.replace(/==([^=]+)==/g, "<mark>$1</mark>");
 
     return text.replace(/\u0000(\d+)\u0000/g, (_m, index) => codes[Number(index)]);
   }
@@ -656,14 +680,14 @@
     if (!note) {
       els.noteTitle.value = "";
       els.preview.innerHTML = '<p class="empty">还没有笔记，点击右上角 ＋ 新建一条。</p>';
-      els.editor.value = "";
+      if (els.editor.value !== "") els.editor.value = "";
       refreshMeta(null);
       return;
     }
     if (document.activeElement !== els.noteTitle || els.noteTitle.value !== note.title) {
       els.noteTitle.value = note.title;
     }
-    els.editor.value = note.content;
+    if (els.editor.value !== note.content) els.editor.value = note.content;
     els.preview.innerHTML = note.content.trim()
       ? mdToHtml(note.content)
       : '<p class="empty">还没有内容，双击这里开始写。</p>';
@@ -860,14 +884,32 @@
     });
   }
 
-  function insertAtCursor(text) {
-    const start = els.editor.selectionStart;
-    const end = els.editor.selectionEnd;
-    if (typeof start === "number" && typeof end === "number") {
-      els.editor.setRangeText(text, start, end, "end");
-    } else {
-      els.editor.value += text;
+  function replaceEditorRange(start, end, text, selectionStart, selectionEnd) {
+    els.editor.focus({ preventScroll: true });
+    els.editor.setSelectionRange(start, end);
+
+    let inserted = false;
+    try {
+      inserted = document.execCommand("insertText", false, text);
+    } catch (error) {
+      inserted = false;
     }
+    if (!inserted) {
+      els.editor.setRangeText(text, start, end, "end");
+      els.editor.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    const nextStart = typeof selectionStart === "number" ? selectionStart : start + text.length;
+    const nextEnd = typeof selectionEnd === "number" ? selectionEnd : nextStart;
+    els.editor.setSelectionRange(nextStart, nextEnd);
+  }
+
+  function insertAtCursor(text) {
+    const start = typeof els.editor.selectionStart === "number"
+      ? els.editor.selectionStart
+      : els.editor.value.length;
+    const end = typeof els.editor.selectionEnd === "number" ? els.editor.selectionEnd : start;
+    replaceEditorRange(start, end, text);
   }
 
   function ensureEditing() {
@@ -878,14 +920,361 @@
   }
 
   function applyInsertedText(text, hint) {
-    const note = activeNote();
-    if (!note) return;
+    if (!activeNote()) return;
     insertAtCursor(text);
-    note.content = els.editor.value;
-    note.updatedAt = now();
-    refreshMeta(note);
-    scheduleSave();
     if (hint) flashHint(hint);
+  }
+
+  function escapeLinkLabel(text) {
+    return String(text).replace(/[\\[\]]/g, "\\$&");
+  }
+
+  function escapeLinkDestination(url) {
+    return String(url).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  }
+
+  function parsePasteUrl(text) {
+    const raw = String(text || "").trim();
+    if (!raw || /\s/.test(raw)) return "";
+    try {
+      const url = new URL(raw);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function hasInlineMarker(text, marker) {
+    if (text.length < marker.length * 2 || !text.startsWith(marker) || !text.endsWith(marker)) {
+      return false;
+    }
+    return marker !== "*" || !text.startsWith("**") || !text.endsWith("**");
+  }
+
+  function toggleInlineFormat(marker, placeholder) {
+    const value = els.editor.value;
+    const start = els.editor.selectionStart;
+    const end = els.editor.selectionEnd;
+    const selected = value.slice(start, end);
+    if (selected.includes("\n")) {
+      flashHint("行内格式请使用单行选区");
+      return;
+    }
+
+    if (hasInlineMarker(selected, marker)) {
+      const replacement = selected.slice(marker.length, -marker.length);
+      replaceEditorRange(start, end, replacement, start, start + replacement.length);
+      return;
+    }
+
+    const before = value.slice(Math.max(0, start - marker.length), start);
+    const after = value.slice(end, end + marker.length);
+    let surrounded = before === marker && after === marker;
+    if (marker === "*") {
+      surrounded =
+        surrounded &&
+        value.slice(Math.max(0, start - 2), start) !== "**" &&
+        value.slice(end, end + 2) !== "**";
+    }
+    if (surrounded) {
+      replaceEditorRange(
+        start - marker.length,
+        end + marker.length,
+        selected,
+        start - marker.length,
+        start - marker.length + selected.length
+      );
+      return;
+    }
+
+    if (marker === "`" && selected.includes("`")) {
+      flashHint("行内代码暂不支持包含反引号的选区");
+      return;
+    }
+    const content = selected || placeholder;
+    const replacement = marker + content + marker;
+    replaceEditorRange(
+      start,
+      end,
+      replacement,
+      start + marker.length,
+      start + marker.length + content.length
+    );
+  }
+
+  function insertLinkTemplate() {
+    const start = els.editor.selectionStart;
+    const end = els.editor.selectionEnd;
+    const selected = els.editor.value.slice(start, end);
+    if (selected.includes("\n")) {
+      flashHint("链接文字请使用单行选区");
+      return;
+    }
+
+    const label = selected || "链接文字";
+    const url = "https://example.com";
+    const escapedLabel = escapeLinkLabel(label);
+    const replacement = "[" + escapedLabel + "](" + url + ")";
+    if (selected) {
+      const urlStart = start + escapedLabel.length + 3;
+      replaceEditorRange(start, end, replacement, urlStart, urlStart + url.length);
+    } else {
+      replaceEditorRange(start, end, replacement, start + 1, start + 1 + label.length);
+    }
+  }
+
+  function selectedLineRange(start, end) {
+    const value = els.editor.value;
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    let contentEnd = end;
+    if (end > start && value[end - 1] === "\n") contentEnd -= 1;
+    const nextBreak = value.indexOf("\n", contentEnd);
+    return { start: lineStart, end: nextBreak === -1 ? value.length : nextBreak };
+  }
+
+  function replaceSelectedLines(transform) {
+    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    const selected = els.editor.value.slice(range.start, range.end);
+    const replacement = transform(selected);
+    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+  }
+
+  function toggleHeading(level) {
+    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    const selected = els.editor.value.slice(range.start, range.end);
+    const prefix = "#".repeat(level) + " ";
+    if (!selected.trim()) {
+      const replacement = prefix + "标题";
+      replaceEditorRange(
+        range.start,
+        range.end,
+        replacement,
+        range.start + prefix.length,
+        range.start + replacement.length
+      );
+      return;
+    }
+
+    const lines = selected.split("\n");
+    const nonEmpty = lines.filter((line) => line.trim());
+    const remove = nonEmpty.every((line) => line.startsWith(prefix));
+    const replacement = lines
+      .map((line) => {
+        if (!line.trim()) return line;
+        const content = line.replace(/^#{1,6}[ \t]+/, "");
+        return remove ? content : prefix + content;
+      })
+      .join("\n");
+    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+  }
+
+  function makeParagraph() {
+    replaceSelectedLines((selected) =>
+      selected
+        .split("\n")
+        .map((line) => {
+          let content = line;
+          while (true) {
+            const next = content.replace(/^(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)/, "");
+            if (next === content) return content;
+            content = next;
+          }
+        })
+        .join("\n")
+    );
+  }
+
+  function toggleQuote() {
+    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    const selected = els.editor.value.slice(range.start, range.end);
+    if (!selected.trim()) {
+      const replacement = "> 引用";
+      replaceEditorRange(range.start, range.end, replacement, range.start + 2, range.start + replacement.length);
+      return;
+    }
+
+    const lines = selected.split("\n");
+    const nonEmpty = lines.filter((line) => line.trim());
+    const remove = nonEmpty.every((line) => RE_QUOTE.test(line));
+    const replacement = lines
+      .map((line) => {
+        if (remove) return line.replace(RE_QUOTE, "");
+        if (!line) return ">";
+        return RE_QUOTE.test(line) ? line : "> " + line;
+      })
+      .join("\n");
+    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+  }
+
+  function parseListLine(line) {
+    const match = line.match(/^(\s*)(?:(\d+)[.)]|[-*+])[ \t]+(.*)$/);
+    return match ? { indent: match[1], ordered: !!match[2], content: match[3] } : null;
+  }
+
+  function toggleList(ordered) {
+    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    const selected = els.editor.value.slice(range.start, range.end);
+    if (!selected.trim()) {
+      const prefix = ordered ? "1. " : "- ";
+      const replacement = prefix + "列表";
+      replaceEditorRange(
+        range.start,
+        range.end,
+        replacement,
+        range.start + prefix.length,
+        range.start + replacement.length
+      );
+      return;
+    }
+
+    const lines = selected.split("\n");
+    const parsed = lines.map(parseListLine);
+    const nonEmptyIndexes = lines.map((line, index) => (line.trim() ? index : -1)).filter((index) => index >= 0);
+    const remove = nonEmptyIndexes.every((index) => parsed[index] && parsed[index].ordered === ordered);
+    let number = 1;
+    const replacement = lines
+      .map((line, index) => {
+        if (!line.trim()) return line;
+        const item = parsed[index];
+        const indent = item ? item.indent : (line.match(/^\s*/) || [""])[0];
+        const content = item ? item.content : line.slice(indent.length);
+        if (remove) return indent + content;
+        const marker = ordered ? number++ + ". " : "- ";
+        return indent + marker + content;
+      })
+      .join("\n");
+    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+  }
+
+  function toggleCodeFence() {
+    const value = els.editor.value;
+    let range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    let selected = value.slice(range.start, range.end);
+    let lines = selected.split("\n");
+    let fenced =
+      lines.length >= 2 && /^[ \t]*```/.test(lines[0]) && /^[ \t]*```[ \t]*$/.test(lines[lines.length - 1]);
+
+    if (!fenced) {
+      const fences = Array.from(value.matchAll(/^[ \t]*```.*$/gm));
+      const previous = fences.filter((match) => match.index < range.start);
+      if (previous.length % 2 === 1) {
+        const opening = previous[previous.length - 1];
+        const closing = fences.find((match) => match.index >= range.start && match.index + match[0].length >= range.end);
+        if (closing) {
+          range = { start: opening.index, end: closing.index + closing[0].length };
+          selected = value.slice(range.start, range.end);
+          lines = selected.split("\n");
+          fenced = true;
+        }
+      }
+    }
+
+    if (fenced) {
+      const replacement = lines.slice(1, -1).join("\n");
+      replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+      return;
+    }
+
+    if (!selected.trim()) {
+      const replacement = "```\n代码\n```";
+      replaceEditorRange(range.start, range.end, replacement, range.start + 4, range.start + 6);
+      return;
+    }
+    const replacement = "```\n" + selected + "\n```";
+    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
+  }
+
+  function insertTable() {
+    const value = els.editor.value;
+    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
+    const selected = value.slice(range.start, range.end);
+    const template = "| 标题 | 标题 |\n| --- | --- |\n| 内容 | 内容 |";
+
+    if (!selected.trim() && els.editor.selectionStart === els.editor.selectionEnd) {
+      replaceEditorRange(range.start, range.end, template, range.start + 2, range.start + 4);
+      return;
+    }
+
+    const prefix = "\n\n";
+    const suffix = range.end === value.length ? "" : "\n";
+    const replacement = prefix + template + suffix;
+    const headerStart = range.end + prefix.length + 2;
+    replaceEditorRange(range.end, range.end, replacement, headerStart, headerStart + 2);
+  }
+
+  function applyEditorCommand(command) {
+    if (command === "bold") return toggleInlineFormat("**", "粗体文本");
+    if (command === "italic") return toggleInlineFormat("*", "斜体文本");
+    if (command === "strike") return toggleInlineFormat("~~", "删除线文本");
+    if (command === "inlineCode") return toggleInlineFormat("`", "代码");
+    if (command === "link") return insertLinkTemplate();
+    if (command === "paragraph") return makeParagraph();
+    if (/^heading[1-6]$/.test(command)) return toggleHeading(Number(command.slice(-1)));
+    if (command === "quote") return toggleQuote();
+    if (command === "orderedList") return toggleList(true);
+    if (command === "unorderedList") return toggleList(false);
+    if (command === "codeFence") return toggleCodeFence();
+    if (command === "table") return insertTable();
+  }
+
+  function resolveEditorShortcut(event) {
+    const modifier = event.ctrlKey || event.metaKey;
+    if (event.altKey && event.shiftKey && !modifier && event.code === "Digit5") return "strike";
+    if (!modifier || event.altKey) return null;
+
+    if (event.shiftKey) {
+      const commands = {
+        Backquote: "inlineCode",
+        KeyK: "codeFence",
+        KeyQ: "quote",
+        KeyV: "plainPaste",
+        BracketLeft: "orderedList",
+        BracketRight: "unorderedList",
+      };
+      return commands[event.code] || null;
+    }
+
+    if (/^Digit[0-6]$/.test(event.code)) {
+      const level = Number(event.code.slice(-1));
+      return level === 0 ? "paragraph" : "heading" + level;
+    }
+    const commands = { KeyB: "bold", KeyI: "italic", KeyK: "link", KeyT: "table" };
+    return commands[event.code] || null;
+  }
+
+  function handleEditorKeydown(event) {
+    if (event.key === "Escape") {
+      setEditing(false, false);
+      return;
+    }
+
+    if (
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      els.editor.selectionStart < els.editor.selectionEnd
+    ) {
+      const marker = { "`": "`", "~": "~~", "=": "==" }[event.key];
+      if (marker) {
+        event.preventDefault();
+        toggleInlineFormat(marker, "");
+        return;
+      }
+    }
+
+    const command = resolveEditorShortcut(event);
+    if (!command) return;
+    if (command === "plainPaste") {
+      pasteAsPlainTextRequested = true;
+      clearTimeout(plainPasteTimer);
+      plainPasteTimer = setTimeout(() => {
+        pasteAsPlainTextRequested = false;
+      }, 500);
+      return;
+    }
+
+    event.preventDefault();
+    applyEditorCommand(command);
   }
 
   /** HTML → Markdown 的轻量转换，用于从浏览器/Office 复制内容后粘贴。 */
@@ -1088,6 +1477,16 @@
     const note = activeNote();
     if (!note) return;
 
+    const plainTextRequested = pasteAsPlainTextRequested;
+    pasteAsPlainTextRequested = false;
+    clearTimeout(plainPasteTimer);
+    if (plainTextRequested) {
+      event.preventDefault();
+      ensureEditing();
+      applyInsertedText(clipboard.getData("text/plain"));
+      return;
+    }
+
     const items = Array.from(clipboard.items || []);
     const imageItem = items.find((entry) => entry.type && entry.type.indexOf("image/") === 0);
 
@@ -1115,6 +1514,19 @@
       }
 
       applyInsertedText("\n![](" + source + ")\n", "截图已插入");
+      return;
+    }
+
+    const selectionStart = els.editor.selectionStart;
+    const selectionEnd = els.editor.selectionEnd;
+    const selected = els.editor.value.slice(selectionStart, selectionEnd);
+    const pastedUrl = parsePasteUrl(clipboard.getData("text/plain"));
+    if (event.target === els.editor && selected && !selected.includes("\n") && pastedUrl) {
+      event.preventDefault();
+      applyInsertedText(
+        "[" + escapeLinkLabel(selected) + "](" + escapeLinkDestination(pastedUrl) + ")",
+        "已插入超链接"
+      );
       return;
     }
 
@@ -1237,6 +1649,7 @@
       if (THEME_VARIABLES.includes(name)) root.style.setProperty(name, value);
     });
     root.dataset.theme = selected.id;
+    root.dataset.themeScheme = selected.colorScheme === "dark" ? "dark" : "light";
     root.style.colorScheme = selected.colorScheme || "light";
   }
 
@@ -1300,6 +1713,12 @@
       "aria-checked",
       String(!!state.settings.alwaysOnTop)
     );
+    els.edgeSnapToggle.setAttribute(
+      "aria-checked",
+      String(state.settings.edgeSnapEnabled !== false)
+    );
+    const reveal = Number(state.settings.edgeSnapReveal);
+    els.edgeSnapReveal.value = Number.isFinite(reveal) ? reveal : 2;
     renderThemeOptions();
   }
 
@@ -1331,6 +1750,14 @@
         patch.windowMaterial !== undefined
           ? patch.windowMaterial
           : state.settings.windowMaterial,
+      edgeSnapEnabled:
+        patch.edgeSnapEnabled !== undefined
+          ? patch.edgeSnapEnabled
+          : state.settings.edgeSnapEnabled,
+      edgeSnapReveal:
+        patch.edgeSnapReveal !== undefined
+          ? patch.edgeSnapReveal
+          : state.settings.edgeSnapReveal,
     };
 
     if (!invoke) {
@@ -1564,6 +1991,26 @@
       if (ok) els.settingsMsg.textContent = next ? "已开启启动置顶。" : "已关闭启动置顶。";
     });
 
+    els.edgeSnapToggle.addEventListener("click", async () => {
+      const next = state.settings.edgeSnapEnabled === false;
+      const ok = await updateSettings({ edgeSnapEnabled: next });
+      if (ok) {
+        els.settingsMsg.textContent = next ? "已开启边缘吸附隐藏。" : "已关闭边缘吸附隐藏。";
+      }
+    });
+
+    els.edgeSnapReveal.addEventListener("change", async () => {
+      let value = parseInt(els.edgeSnapReveal.value, 10);
+      if (!Number.isFinite(value)) value = 2;
+      value = Math.max(0, Math.min(500, Math.round(value)));
+      els.edgeSnapReveal.value = value;
+      if (await updateSettings({ edgeSnapReveal: value })) {
+        els.settingsMsg.textContent = "已更新吸附露出像素。";
+      } else {
+        renderSettings();
+      }
+    });
+
     $("#resetDirs").addEventListener("click", async () => {
       if (!(await updateSettings({ dataDir: "", imagesDir: "" }))) return;
       pending = true;
@@ -1644,11 +2091,7 @@
       scheduleSave();
     });
 
-    els.editor.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        setEditing(false, false);
-      }
-    });
+    els.editor.addEventListener("keydown", handleEditorKeydown);
 
     els.noteTitle.addEventListener("input", () => {
       const note = activeNote();
@@ -1777,6 +2220,7 @@
   /* ---------------- 启动 ---------------- */
 
   async function boot() {
+    markStartup("boot");
     bindWindowButtons();
     bindNoteEvents();
     bindTodoEvents();
@@ -1804,13 +2248,16 @@
         state.settings = settings;
         pinned = !!settings.alwaysOnTop;
       }
+      markStartup("ipcDone");
     } else {
       state.settings.dataDir = "预览模式（未连接 Tauri）";
       state.settings.imagesDir = "预览模式（未连接 Tauri）";
     }
 
     await loadThemes();
+    markStartup("themesDone");
     applyWindowAppearance();
+    markStartup("appearanceDone");
     $("#pinBtn").classList.toggle("on", pinned);
     $("#pinBtn").title = pinned ? "取消置顶" : "窗口置顶";
 
@@ -1822,7 +2269,22 @@
 
     renderNote();
     renderTodos();
+    markStartup("renderDone");
   }
 
-  boot();
+  /** 窗口以 visible:false 创建，首帧内容准备好后再显示，避免启动白屏。 */
+  async function revealWindow() {
+    if (!appWindow) return;
+    try {
+      await appWindow.show();
+      await appWindow.setFocus();
+    } catch (error) {
+      console.error("显示窗口失败", error);
+    }
+    markStartup("windowShown");
+  }
+
+  boot()
+    .catch((error) => console.error("启动失败", error))
+    .finally(revealWindow);
 })();

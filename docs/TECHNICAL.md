@@ -76,7 +76,13 @@ notepaper/
 
 - **拖拽文件**：监听 `getCurrentWebview().onDragDropEvent()`；`drop` 时图片扩展名插入 `![](绝对路径)`，其他文件插入绝对路径文本
 - **粘贴 HTML**：`paste` 事件中若剪贴板带 `text/html`，用 `DOMParser` 解析后转换为 Markdown（标题、段落、加粗/斜体/删除线、链接、图片、引用、列表、表格、代码块），再插入编辑器
+- **纯文本粘贴**：编辑器内 `Ctrl+Shift+V` 设置一次性粘贴模式，只读取 `text/plain`，跳过图片、HTML 转换和 URL 智能链接
+- **URL 智能链接**：编辑器内存在非空单行选区时，普通粘贴 HTTP/HTTPS URL 会优先生成 `[选中文字](URL)`；无选区或 URL 不合法时沿用普通粘贴
 - **数据备份**：设置页导出 zip（`data.json` + `manifest.json` + `themes/**` + `images/**` + 笔记引用的相对图片），导入时解压回数据目录
+
+所有程序化插入和格式化共用 `replaceEditorRange()`：优先通过一次 `document.execCommand("insertText")` 替换完整范围，使 HTML 粘贴、截图、拖拽和快捷键操作进入 WebView2 原生撤销历史；非目标浏览器环境才使用 `setRangeText()` 功能降级。多行命令先构造完整文本再提交，因此一次 `Ctrl+Z` 可撤销整个操作，`Ctrl+Shift+Z` / `Ctrl+Y` 使用原生重做。
+
+现有 `input` 监听统一同步笔记内容、更新时间、字数和自动保存，原生输入、撤销/重做与程序化编辑不各自维护状态副本。`renderNote()` 避免同值重写 `textarea.value`，减少无意义的撤销历史清空；历史不保证跨笔记切换或应用重启后保留。
 
 ## 4. 数据模型
 
@@ -199,6 +205,7 @@ interface ResolvedSettings {
       "minWidth": 320, "minHeight": 460,
       "decorations": false,
       "transparent": true,
+      "visible": false,
       "shadow": true,
       "resizable": true,
       "center": true
@@ -217,16 +224,26 @@ interface ResolvedSettings {
 - `core:window:allow-start-dragging`（标题栏 `data-tauri-drag-region` 拖动）
 - `core:window:allow-close`
 - `core:window:allow-minimize`
+- `core:window:allow-show`（启动渲染完成后显示窗口）
+- `core:window:allow-set-focus`（显示后取得焦点）
 - `core:window:allow-set-always-on-top`
+
+### 启动显示时机
+
+窗口以 `visible: false` 创建，位置恢复、圆角与材质仍在 Rust `setup` 中完成，因此窗口首次出现时已在正确位置。前端 `boot()` 读取数据、主题并渲染完笔记与待办后调用 `show()`，再 `setFocus()`；`finally` 保证即使启动过程中出现异常也会显示窗口，不会留下不可见进程。
+
+实测（dev 构建）：进程到页面开始加载约 0.45–0.59s，`boot()` 渲染完成约在导航开始后 0.13s，窗口随后显示，首次内容绘制紧随其后。改为隐藏启动后，内容出现前的空白窗口从约 0.57–0.93s 缩短到约 0.03–0.12s。
+
+启动阶段耗时可直接观测：Rust 侧通过 stderr 输出 `[startup]` 日志（setup 各阶段与 `on_page_load`），前端在 `window.__startupTiming` 中记录相对 `navigationStart` 的 `mainScript`、`ipcDone`、`themesDone`、`renderDone`、`windowShown`、`first-contentful-paint` 等标记。
 
 阴影、圆角与透明：Tauri `shadow: true` 启用 DWM 原生阴影；Windows 11 启动时设置 `DWMWA_WINDOW_CORNER_PREFERENCE = 33` 为 `DWMWCP_ROUND = 2`，让系统背景、窗口边框和阴影使用一致的圆角边界。WebView 的 `.app` 使用匹配的 `8px` 圆角和 `overflow: hidden`，不再绘制会被窗口边缘裁掉的整窗 CSS 阴影；旧系统保留 CSS 圆角回退。
 
 窗口材质由 Rust 按系统构建号选择实现：
 
-- Windows 11 Build 22523 及以上直接写 `DWMWA_SYSTEMBACKDROP_TYPE = 38`，映射 `auto/none/mica/acrylic/micaAlt` 为 `0/1/2/3/4`；同时按主题 `colorScheme` 写 `DWMWA_USE_IMMERSIVE_DARK_MODE = 20`，避免 DWM 与 WebView 明暗不一致
+- Windows 11 Build 22523 及以上直接写 `DWMWA_SYSTEMBACKDROP_TYPE = 38`，映射 `auto/none/mica/acrylic/micaAlt` 为 `0/1/2/3/4`；不再按应用主题写 `DWMWA_USE_IMMERSIVE_DARK_MODE`，让材质明暗跟随系统主题
 - 初版 Windows 11 使用 Tauri `Effect::Mica`；Windows 10 Build 17763 及以上回退到 Acrylic；更早版本回退到 Blur
 - 新系统不再与排队执行的 `set_effects(None)` 混用；旧系统每次切换只走 `set_effects()`
-- 材质非 `none` 时，`html`、`body`、`.app` 与 `.settings-pane` 保持透明；`none` 恢复主题渐变。设置打开时用 `body.settings-open` 隐藏底层笔记/待办，避免透明背景造成内容重叠。窗口不提供背景图片或全窗图片叠加层
+- 材质非 `none` 时，`html`、`body`、`.app` 与 `.settings-pane` 保持透明，不叠加主题底层，完整保留材质质感。由于 Mica 等材质跟随系统明暗，前端通过 `prefers-color-scheme` 监听系统主题：当系统明暗与当前主题的 `colorScheme` 不一致时，只覆盖文字、控件表面和代码配色，保留主题强调色；系统主题切换时 CSS 媒体查询自动生效。`none` 恢复主题自己的完整配色。设置打开时用 `body.settings-open` 隐藏底层笔记/待办，避免透明背景造成内容重叠
 - 启动、切换材质和切换主题都会同步原生状态；原生调用成功后才保存设置。完整调研与验证说明见 `docs/WINDOW_MATERIALS.md`
 
 窗口状态由 Rust 原生事件持久化，独立于用户设置与数据备份：

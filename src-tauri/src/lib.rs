@@ -3,12 +3,15 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
+
+mod edge_dock;
+use edge_dock::DockManager;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -45,6 +48,19 @@ struct Settings {
     always_on_top: bool,
     theme: String,
     window_material: String,
+    // 旧版 settings.json 缺少这两个字段时，回退到“开启 / 露出 2px”，而不是类型默认值。
+    #[serde(default = "default_edge_snap_enabled")]
+    edge_snap_enabled: bool,
+    #[serde(default = "default_edge_snap_reveal")]
+    edge_snap_reveal: u32,
+}
+
+fn default_edge_snap_enabled() -> bool {
+    true
+}
+
+fn default_edge_snap_reveal() -> u32 {
+    2
 }
 
 impl Default for Settings {
@@ -55,18 +71,23 @@ impl Default for Settings {
             always_on_top: false,
             theme: String::new(),
             window_material: "none".to_string(),
+            edge_snap_enabled: true,
+            edge_snap_reveal: 2,
         }
     }
 }
 
 /// 上次正常关闭时的窗口位置与内层大小，均使用物理像素。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WindowState {
     x: i32,
     y: i32,
     width: u32,
     height: u32,
+    /// 吸附的屏幕边缘（left/right/top），未吸附时为 None。
+    #[serde(default)]
+    dock: Option<String>,
 }
 
 /// 返回给前端的设置，路径均为解析后的绝对路径。
@@ -78,6 +99,8 @@ struct ResolvedSettings {
     always_on_top: bool,
     theme: String,
     window_material: String,
+    edge_snap_enabled: bool,
+    edge_snap_reveal: u32,
 }
 
 /// 保存图片的结果。relative 为相对于数据目录的路径（图片在数据目录内时可用）。
@@ -209,6 +232,12 @@ fn restore_window_state(window: &tauri::WebviewWindow) {
         // 原显示器可能已断开，保留大小并回到当前可用屏幕中央。
         let _ = window.center();
     }
+    // 恢复上次的吸附边缘，并贴到隐藏位置。
+    if let Some(dock) = state.dock.as_deref().and_then(edge_dock::edge_from_string) {
+        if let Some(manager) = window.app_handle().try_state::<DockManager>() {
+            manager.restore_dock(window.app_handle(), dock);
+        }
+    }
 }
 
 fn save_window_state(window: &tauri::Window) -> Result<(), String> {
@@ -220,11 +249,16 @@ fn save_window_state(window: &tauri::Window) -> Result<(), String> {
     if size.width == 0 || size.height == 0 {
         return Ok(());
     }
+    let dock = window
+        .app_handle()
+        .try_state::<DockManager>()
+        .and_then(|manager| manager.dock_edge().map(edge_dock::edge_to_string));
     let state = WindowState {
         x: position.x,
         y: position.y,
         width: size.width,
         height: size.height,
+        dock,
     };
     let path = window_state_file(window.app_handle())?;
     if let Some(dir) = path.parent() {
@@ -318,16 +352,6 @@ mod dwm_material {
         set_attribute(window, DWMWA_SYSTEMBACKDROP_TYPE, backdrop, "窗口材质")
     }
 
-    pub fn set_dark_mode(window: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
-        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
-        set_attribute(
-            window,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            u32::from(dark),
-            "窗口明暗",
-        )
-    }
-
     pub fn set_rounded_corners(window: &tauri::WebviewWindow) -> Result<(), String> {
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
         const DWMWCP_ROUND: u32 = 2;
@@ -353,29 +377,13 @@ fn configure_window_frame(_window: &tauri::WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
-fn theme_uses_dark(data_dir: &Path, theme_id: &str) -> bool {
-    let id = if theme_id.trim().is_empty() {
-        "sakura"
-    } else {
-        theme_id.trim()
-    };
-    read_theme(&data_dir.join("themes").join(format!("{id}.json")))
-        .map(|theme| theme.color_scheme == "dark")
-        .unwrap_or(false)
-}
-
 #[cfg(windows)]
-fn apply_window_material(
-    window: &tauri::WebviewWindow,
-    material: &str,
-    dark: bool,
-) -> Result<(), String> {
+fn apply_window_material(window: &tauri::WebviewWindow, material: &str) -> Result<(), String> {
     use tauri::window::{Effect, EffectsBuilder};
 
     let build = dwm_material::build_number();
     if build >= 22_523 {
-        // DWM 材质不会读取 WebView 的 CSS color-scheme，需同步原生窗口明暗。
-        dwm_material::set_dark_mode(window, dark)?;
+        // 不强制应用主题的明暗，让 Mica 等材质跟随系统主题。
         let backdrop = match material {
             "auto" => 0,
             "mica" => 2,
@@ -407,11 +415,7 @@ fn apply_window_material(
 }
 
 #[cfg(not(windows))]
-fn apply_window_material(
-    _window: &tauri::WebviewWindow,
-    _material: &str,
-    _dark: bool,
-) -> Result<(), String> {
+fn apply_window_material(_window: &tauri::WebviewWindow, _material: &str) -> Result<(), String> {
     Ok(())
 }
 
@@ -442,6 +446,8 @@ fn resolve_settings(
             settings.theme.trim().to_string()
         },
         window_material: normalize_window_material(&settings.window_material),
+        edge_snap_enabled: settings.edge_snap_enabled,
+        edge_snap_reveal: settings.edge_snap_reveal.min(500),
     };
 
     Ok((resolved, data_dir, images_dir))
@@ -475,6 +481,7 @@ fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<Resolved
     next.images_dir = next.images_dir.trim().to_string();
     next.theme = next.theme.trim().to_string();
     next.window_material = normalize_window_material(&next.window_material);
+    next.edge_snap_reveal = next.edge_snap_reveal.min(500);
 
     let current = read_settings(&app);
     let (_, current_data_dir, _) = resolve_settings(&app, &current)?;
@@ -500,11 +507,20 @@ fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<Resolved
 
     if current.window_material != next.window_material || current.theme != next.theme {
         if let Some(window) = app.get_webview_window("main") {
-            let dark = theme_uses_dark(&data_dir, &resolved.theme);
-            apply_window_material(&window, &next.window_material, dark)?;
+            apply_window_material(&window, &next.window_material)?;
         }
     }
     write_settings(&app, &next)?;
+
+    // 把边缘吸附的设置变更同步给 DockManager（开关/露出像素）。
+    if let Some(manager) = app.try_state::<DockManager>() {
+        if current.edge_snap_enabled != next.edge_snap_enabled {
+            manager.set_enabled(&app, next.edge_snap_enabled);
+        }
+        if current.edge_snap_reveal != next.edge_snap_reveal {
+            manager.set_reveal(&app, next.edge_snap_reveal);
+        }
+    }
     Ok(resolved)
 }
 
@@ -1076,33 +1092,85 @@ fn serve_local_file(
 }
 
 pub fn run() {
+    let started = Instant::now();
     tauri::Builder::default()
         .register_uri_scheme_protocol("notepaper", |_ctx, request| serve_local_file(request))
-        .setup(|app| {
+        .setup(move |app| {
+            eprintln!(
+                "[startup] setup begin +{:.1}ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            let settings = read_settings(app.handle());
+            // 边缘吸附管理器：需在恢复窗口位置前挂载，restore 才能拿到它恢复 dock。
+            let manager = DockManager::new(settings.edge_snap_enabled, settings.edge_snap_reveal);
+            app.manage(manager.clone());
+
             if let Some(window) = app.get_webview_window("main") {
+                let stage = Instant::now();
                 restore_window_state(&window);
+                eprintln!(
+                    "[startup] restore window state {:.1}ms",
+                    stage.elapsed().as_secs_f64() * 1000.0
+                );
+
+                let stage = Instant::now();
                 if let Err(error) = configure_window_frame(&window) {
                     eprintln!("应用窗口圆角失败：{error}");
                 }
-                let settings = read_settings(app.handle());
-                let dark = resolve_settings(app.handle(), &settings)
-                    .map(|(resolved, data_dir, _)| theme_uses_dark(&data_dir, &resolved.theme))
-                    .unwrap_or(false);
-                if let Err(error) = apply_window_material(&window, &settings.window_material, dark)
-                {
+                eprintln!(
+                    "[startup] window frame {:.1}ms",
+                    stage.elapsed().as_secs_f64() * 1000.0
+                );
+
+                let stage = Instant::now();
+                if let Err(error) = apply_window_material(&window, &settings.window_material) {
                     eprintln!("应用窗口材质失败：{error}");
                 }
+                eprintln!(
+                    "[startup] window material {:.1}ms",
+                    stage.elapsed().as_secs_f64() * 1000.0
+                );
                 if settings.always_on_top {
                     let _ = window.set_always_on_top(true);
                 }
             }
+
+            // 后台轮询全局光标位置，驱动吸附窗口的弹出与隐藏。
+            let poll_app = app.handle().clone();
+            let poll_manager = manager.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(edge_dock::poll_interval());
+                poll_manager.tick(&poll_app);
+            });
+
+            eprintln!(
+                "[startup] setup done +{:.1}ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             Ok(())
         })
+        .on_page_load(move |_window, payload| {
+            eprintln!(
+                "[startup] page {:?} +{:.1}ms {}",
+                payload.event(),
+                started.elapsed().as_secs_f64() * 1000.0,
+                payload.url()
+            );
+        })
+
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                if let Err(error) = save_window_state(window) {
-                    eprintln!("{error}");
+            match event {
+                tauri::WindowEvent::Moved(position) => {
+                    if let Some(manager) = window.app_handle().try_state::<DockManager>() {
+                        manager.on_window_moved(window.app_handle(), position.x, position.y);
+                    }
                 }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    if let Err(error) = save_window_state(window) {
+                        eprintln!("{error}");
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

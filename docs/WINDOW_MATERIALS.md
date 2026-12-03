@@ -6,9 +6,9 @@ Tauri 2 可以通过 `Window/WebviewWindow.set_effects()` 间接调用 `window-v
 
 1. Windows 11 支持 `DWMWA_SYSTEMBACKDROP_TYPE` 时，直接写入 `0–4`，避免高级 API 缺少 `Auto` 选项。
 2. 旧系统使用 Tauri 的 `Effect` 作为兼容回退，不把回退结果误认为完全相同的材质。
-3. 原生材质显示期间，`html`、`body` 和覆盖整个窗口的应用容器必须保持透明；不能用 CSS 渐变、蒙层或背景图片再盖一层。
-4. 使用应用自带明暗主题时，还要同步 `DWMWA_USE_IMMERSIVE_DARK_MODE`；DWM 不会读取 WebView 的 CSS `color-scheme`，否则浅色页面可能叠在暗色 Mica 上。
-5. `DwmGetWindowAttribute()` 返回正确数值只证明属性写入成功，不能证明 WebView 没有遮挡材质，仍须检查实际截图。
+3. 原生材质显示期间，`html`、`body` 和应用容器保持透明，不叠加主题渐变、蒙层或背景图片，避免遮住材质质感。
+4. 不按应用主题强制写入 `DWMWA_USE_IMMERSIVE_DARK_MODE`，让 Mica 等材质跟随系统明暗；前端通过 `prefers-color-scheme` 按同一个系统主题调整文字、控件表面和代码配色，避免两套明暗来源互相冲突。
+5. `DwmGetWindowAttribute()` 返回正确数值只证明属性写入成功，不能证明实际材质颜色正确。实测系统深色模式下，窗口属性为浅色时 Mica 仍可能偏暗，必须检查真实窗口截图。
 
 ## 1. 系统材质的真实含义
 
