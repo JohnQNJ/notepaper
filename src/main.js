@@ -1,3 +1,9 @@
+// 样式在构建时由 esbuild 抽取为 main.css，随 index.html 加载；Milkdown 运行时 JS 则动态懒加载，避免拖慢首屏。
+import "./styles.css";
+import "@milkdown/kit/prose/view/style/prosemirror.css";
+import "@milkdown/kit/prose/gapcursor/style/gapcursor.css";
+import "@milkdown/kit/prose/tables/style/tables.css";
+
 (function () {
   "use strict";
 
@@ -90,7 +96,7 @@
     edgeSnapReveal: $("#edgeSnapReveal"),
     noteTitle: $("#noteTitle"),
     preview: $("#preview"),
-    editor: $("#editor"),
+    milkdownEditor: $("#milkdown-editor"),
     updatedAt: $("#updatedAt"),
     hint: $("#hint"),
     charCount: $("#charCount"),
@@ -675,26 +681,282 @@
     els.charCount.textContent = (note ? note.content.length : 0) + " 字";
   }
 
+  /* ---------------- Milkdown 即时渲染（IR）编辑器 ----------------
+   * 阅读态仍用轻量 mdToHtml 渲染 #preview；进入编辑时懒加载 Milkdown，
+   * 挂载到 #milkdown-editor 实现原地即时渲染。内容变更经 markdownUpdated
+   * 写回 note.content 并自动保存，退出编辑时 getMarkdown 落盘后卸载视图。
+   */
+  let milkdownEditor = null;
+  let milkdownBooting = null;
+  let milkdownSilent = false; // 程序化 replaceAll 时抑制保存回调，避免切换笔记误存
+  let mdReplaceAll = null;
+  let mdGetMarkdown = null;
+  let mdEditorViewCtx = null;
+  let mdInsert = null;
+  let mdReplaceRange = null;
+  let mdCallCommand = null;
+
+  async function ensureMilkdown() {
+    if (milkdownEditor) return milkdownEditor;
+    if (milkdownBooting) return milkdownBooting;
+    milkdownBooting = (async () => {
+      const [core, cm, gfmMod, historyMod, listenerMod, utils] = await Promise.all([
+        import("@milkdown/core"),
+        import("@milkdown/preset-commonmark"),
+        import("@milkdown/preset-gfm"),
+        import("@milkdown/plugin-history"),
+        import("@milkdown/plugin-listener"),
+        import("@milkdown/kit/utils"),
+      ]);
+      const { Editor, rootCtx, defaultValueCtx, editorViewCtx } = core;
+      const { commonmark, imageSchema } = cm;
+      const { gfm } = gfmMod;
+      const { history } = historyMod;
+      const { listener, listenerCtx } = listenerMod;
+      const { getMarkdown, replaceAll, insert, replaceRange, $view, callCommand } = utils;
+      mdReplaceAll = replaceAll;
+      mdGetMarkdown = getMarkdown;
+      mdEditorViewCtx = editorViewCtx;
+      mdInsert = insert;
+      mdReplaceRange = replaceRange;
+      mdCallCommand = (key, payload) => milkdownEditor && milkdownEditor.action(callCommand(key, payload));
+      const imageNode = imageSchema && (imageSchema.node || imageSchema);
+
+      // 自定义 image 视图：doc 中保持相对路径（不污染落盘数据），渲染时经 imageSrc 转成可访问 URL。
+      const imageView = $view(imageNode, () => (node) => {
+        const raw = node.attrs.src || "";
+        const resolved = imageSrc(raw);
+        const img = document.createElement("img");
+        img.src = resolved;
+        img.alt = node.attrs.alt || "";
+        if (node.attrs.title) img.title = node.attrs.title;
+        return { dom: img, ignoreMutation: () => true };
+      });
+
+      const editor = await Editor.make()
+        .config((ctx) => {
+          ctx.set(rootCtx, els.milkdownEditor);
+          ctx.set(defaultValueCtx, activeNote() ? activeNote().content : "");
+          ctx.get(listenerCtx).markdownUpdated((ctx, markdown) => {
+            if (milkdownSilent) return;
+            const note = activeNote();
+            if (!note) return;
+            note.content = markdown;
+            note.updatedAt = now();
+            refreshMeta(note);
+            scheduleSave();
+          });
+        })
+        .use(commonmark)
+        .use(gfm)
+        .use(history)
+        .use(listener)
+        .use(imageView)
+        .create();
+
+      els.milkdownEditor.addEventListener("keydown", onMilkdownKeydown);
+      document.addEventListener("keydown", onMilkdownShortcut, true);
+      els.milkdownEditor.addEventListener("click", onMilkdownClick);
+      const pm = els.milkdownEditor.querySelector(".ProseMirror");
+      if (pm) pm.classList.add("preview"); // 复用 .preview 的排版与主题样式
+      milkdownEditor = editor;
+      return editor;
+    })();
+    return milkdownBooting;
+  }
+
+  function setMilkdownContent(markdown) {
+    if (!milkdownEditor || !mdReplaceAll) return;
+    milkdownSilent = true;
+    try {
+      milkdownEditor.action(mdReplaceAll(markdown));
+    } finally {
+      // replaceAll 同步触发 markdownUpdated，下一微任务解除静默
+      Promise.resolve().then(() => {
+        milkdownSilent = false;
+      });
+    }
+  }
+
+  function focusMilkdown() {
+    if (!milkdownEditor || !mdEditorViewCtx) return;
+    milkdownEditor.action((ctx) => {
+      const view = ctx.get(mdEditorViewCtx);
+      view.focus();
+    });
+  }
+
+  /** 在 Milkdown 当前光标/选区处插入一段 Markdown（会被解析为对应节点）。 */
+  function insertMilkdownMarkdown(md, inline) {
+    if (!milkdownEditor || !mdInsert) return;
+    milkdownEditor.action(mdInsert(md, inline));
+  }
+
+  /** 用 Markdown 替换 Milkdown 中指定范围（用于选中文本转链接等）。 */
+  function replaceMilkdownRange(md, range) {
+    if (!milkdownEditor || !mdReplaceRange) return;
+    milkdownEditor.action(mdReplaceRange(md, range));
+  }
+
+  /** 读取 Milkdown 当前选区文本与范围，供粘贴智能链接判断使用。 */
+  function getMilkdownSelection() {
+    if (!milkdownEditor || !mdEditorViewCtx) return null;
+    let result = null;
+    milkdownEditor.action((ctx) => {
+      const view = ctx.get(mdEditorViewCtx);
+      const { from, to } = view.state.selection;
+      result = { from, to, text: view.state.doc.textBetween(from, to, "\n") };
+    });
+    return result;
+  }
+
+  /** 编辑态快捷键：把原应用键位映射到 Milkdown 命令，保留原有操作习惯。 */
+  function onMilkdownShortcut(event) {
+    if (!editing) return;
+    const cmd = resolveEditorShortcut(event);
+    if (cmd === "plainPaste") {
+      pasteAsPlainTextRequested = true;
+      clearTimeout(plainPasteTimer);
+      plainPasteTimer = setTimeout(() => {
+        pasteAsPlainTextRequested = false;
+      }, 500);
+      return;
+    }
+    if (cmd) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (cmd === "link") {
+        const sel = getMilkdownSelection();
+        const label = sel && sel.text ? sel.text : "";
+        if (sel && sel.text && !sel.text.includes("\n")) {
+          replaceMilkdownRange("[" + escapeLinkLabel(label) + "](https://)", { from: sel.from, to: sel.to });
+        } else {
+          insertMilkdownMarkdown("[](https://)");
+        }
+        return;
+      }
+      if (/^heading[1-6]$/.test(cmd)) {
+        mdCallCommand && mdCallCommand("WrapInHeading", Number(cmd.slice(-1)));
+        return;
+      }
+      const map = {
+        bold: "ToggleStrong",
+        italic: "ToggleEmphasis",
+        strike: "ToggleStrikeThrough",
+        inlineCode: "ToggleInlineCode",
+        quote: "WrapInBlockquote",
+        orderedList: "WrapInOrderedList",
+        unorderedList: "WrapInBulletList",
+        codeFence: "CreateCodeBlock",
+        table: "InsertTable",
+        paragraph: "TurnIntoText",
+      };
+      if (map[cmd]) {
+        const payload = cmd === "table" ? { row: 3, col: 3 } : cmd === "codeFence" ? "" : undefined;
+        mdCallCommand && mdCallCommand(map[cmd], payload);
+        return;
+      }
+      return;
+    }
+    // 选中文本 + 输入 ` ~ = → 包裹为行内代码 / 删除线 / 高亮
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      const marker = { "`": "`", "~": "~~", "=": "==" }[event.key];
+      if (marker) {
+        const sel = getMilkdownSelection();
+        if (sel && sel.text && !sel.text.includes("\n")) {
+          event.preventDefault();
+          event.stopPropagation();
+          replaceMilkdownRange(marker + sel.text + marker, { from: sel.from, to: sel.to });
+        }
+      }
+    }
+  }
+
+  /** 点击 Milkdown 任务列表左侧 checkbox 区域，切换该项的 checked 状态。 */
+  function onMilkdownClick(event) {
+    if (!editing) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    const li = target.closest("li[data-checked]");
+    if (!li) return;
+    const rect = li.getBoundingClientRect();
+    const diff = event.clientX - rect.left;
+    if (diff > 20) return; // 仅左侧 checkbox 区域触发，点文本不切换
+    event.preventDefault();
+    if (!milkdownEditor || !mdEditorViewCtx) return;
+    milkdownEditor.action((ctx) => {
+      const view = ctx.get(mdEditorViewCtx);
+      const pos = view.posAtDOM(li, 0);
+      const $pos = view.state.doc.resolve(pos);
+      let liPos = null;
+      let liNode = null;
+      for (let d = $pos.depth; d >= 0; d--) {
+        const n = $pos.node(d);
+        if (n && n.attrs && n.attrs.checked != null) {
+          liNode = n;
+          liPos = $pos.before(d);
+          break;
+        }
+      }
+      if (!liNode) return;
+      const tr = view.state.tr.setNodeMarkup(liPos, null, { ...liNode.attrs, checked: !liNode.attrs.checked });
+      view.dispatch(tr);
+    });
+  }
+
+  async function enterMilkdownEdit(focus) {
+    const note = activeNote();
+    await ensureMilkdown();
+    if (note) setMilkdownContent(note.content);
+    els.milkdownEditor.classList.remove("hidden");
+    if (focus) focusMilkdown();
+  }
+
+  function exitMilkdownEdit() {
+    if (milkdownEditor && mdGetMarkdown) {
+      const note = activeNote();
+      if (note) {
+        milkdownSilent = true;
+        note.content = milkdownEditor.action(mdGetMarkdown());
+        note.updatedAt = now();
+        milkdownSilent = false;
+        refreshMeta(note);
+        scheduleSave();
+      }
+    }
+    els.milkdownEditor.classList.add("hidden");
+  }
+
+  function onMilkdownKeydown(event) {
+    if (event.key === "Escape" && editing) {
+      event.preventDefault();
+      setEditing(false);
+    }
+  }
+
   function renderNote() {
     const note = activeNote();
     if (!note) {
       els.noteTitle.value = "";
       els.preview.innerHTML = '<p class="empty">还没有笔记，点击右上角 ＋ 新建一条。</p>';
-      if (els.editor.value !== "") els.editor.value = "";
+      if (milkdownEditor) setMilkdownContent("");
       refreshMeta(null);
+      els.preview.classList.toggle("hidden", editing);
+      els.milkdownEditor.classList.toggle("hidden", !editing);
       return;
     }
     if (document.activeElement !== els.noteTitle || els.noteTitle.value !== note.title) {
       els.noteTitle.value = note.title;
     }
-    if (els.editor.value !== note.content) els.editor.value = note.content;
+    // 编辑态：内容由 Milkdown 持有；切换笔记时同步到编辑器
+    if (editing && milkdownEditor) setMilkdownContent(note.content);
     els.preview.innerHTML = note.content.trim()
       ? mdToHtml(note.content)
       : '<p class="empty">还没有内容，双击这里开始写。</p>';
     els.preview.scrollTop = 0;
     refreshMeta(note);
     els.preview.classList.toggle("hidden", editing);
-    els.editor.classList.toggle("hidden", !editing);
+    els.milkdownEditor.classList.toggle("hidden", !editing);
     $("#editBtn").classList.toggle("on", editing);
     els.hint.textContent = defaultHint();
   }
@@ -778,28 +1040,21 @@
       : "共 0 条";
   }
 
-  function setEditing(next, focus) {
+  async function setEditing(next, focus) {
     if (editing === next) {
-      if (next && focus) els.editor.focus();
+      if (next && focus) focusMilkdown();
       return;
     }
     if (!next) {
-      const note = activeNote();
-      if (note) {
-        note.content = els.editor.value;
-      }
+      exitMilkdownEdit(); // 写回 Milkdown 内容到 note.content
     }
     editing = next;
     els.preview.classList.toggle("hidden", editing);
-    els.editor.classList.toggle("hidden", !editing);
+    els.milkdownEditor.classList.toggle("hidden", !editing);
     $("#editBtn").classList.toggle("on", editing);
     els.hint.textContent = defaultHint();
     if (editing) {
-      if (focus) {
-        els.editor.focus();
-        const end = els.editor.value.length;
-        els.editor.setSelectionRange(end, end);
-      }
+      await enterMilkdownEdit(focus);
     } else {
       renderNote();
     }
@@ -884,44 +1139,13 @@
     });
   }
 
-  function replaceEditorRange(start, end, text, selectionStart, selectionEnd) {
-    els.editor.focus({ preventScroll: true });
-    els.editor.setSelectionRange(start, end);
-
-    let inserted = false;
-    try {
-      inserted = document.execCommand("insertText", false, text);
-    } catch (error) {
-      inserted = false;
-    }
-    if (!inserted) {
-      els.editor.setRangeText(text, start, end, "end");
-      els.editor.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-
-    const nextStart = typeof selectionStart === "number" ? selectionStart : start + text.length;
-    const nextEnd = typeof selectionEnd === "number" ? selectionEnd : nextStart;
-    els.editor.setSelectionRange(nextStart, nextEnd);
-  }
-
-  function insertAtCursor(text) {
-    const start = typeof els.editor.selectionStart === "number"
-      ? els.editor.selectionStart
-      : els.editor.value.length;
-    const end = typeof els.editor.selectionEnd === "number" ? els.editor.selectionEnd : start;
-    replaceEditorRange(start, end, text);
-  }
-
-  function ensureEditing() {
-    if (editing) return;
-    setEditing(true, false);
-    const end = els.editor.value.length;
-    els.editor.setSelectionRange(end, end);
+  async function ensureEditing() {
+    if (!editing) await setEditing(true, false);
   }
 
   function applyInsertedText(text, hint) {
     if (!activeNote()) return;
-    insertAtCursor(text);
+    if (editing && milkdownEditor) insertMilkdownMarkdown(text);
     if (hint) flashHint(hint);
   }
 
@@ -942,279 +1166,6 @@
     } catch (error) {
       return "";
     }
-  }
-
-  function hasInlineMarker(text, marker) {
-    if (text.length < marker.length * 2 || !text.startsWith(marker) || !text.endsWith(marker)) {
-      return false;
-    }
-    return marker !== "*" || !text.startsWith("**") || !text.endsWith("**");
-  }
-
-  function toggleInlineFormat(marker, placeholder) {
-    const value = els.editor.value;
-    const start = els.editor.selectionStart;
-    const end = els.editor.selectionEnd;
-    const selected = value.slice(start, end);
-    if (selected.includes("\n")) {
-      flashHint("行内格式请使用单行选区");
-      return;
-    }
-
-    if (hasInlineMarker(selected, marker)) {
-      const replacement = selected.slice(marker.length, -marker.length);
-      replaceEditorRange(start, end, replacement, start, start + replacement.length);
-      return;
-    }
-
-    const before = value.slice(Math.max(0, start - marker.length), start);
-    const after = value.slice(end, end + marker.length);
-    let surrounded = before === marker && after === marker;
-    if (marker === "*") {
-      surrounded =
-        surrounded &&
-        value.slice(Math.max(0, start - 2), start) !== "**" &&
-        value.slice(end, end + 2) !== "**";
-    }
-    if (surrounded) {
-      replaceEditorRange(
-        start - marker.length,
-        end + marker.length,
-        selected,
-        start - marker.length,
-        start - marker.length + selected.length
-      );
-      return;
-    }
-
-    if (marker === "`" && selected.includes("`")) {
-      flashHint("行内代码暂不支持包含反引号的选区");
-      return;
-    }
-    const content = selected || placeholder;
-    const replacement = marker + content + marker;
-    replaceEditorRange(
-      start,
-      end,
-      replacement,
-      start + marker.length,
-      start + marker.length + content.length
-    );
-  }
-
-  function insertLinkTemplate() {
-    const start = els.editor.selectionStart;
-    const end = els.editor.selectionEnd;
-    const selected = els.editor.value.slice(start, end);
-    if (selected.includes("\n")) {
-      flashHint("链接文字请使用单行选区");
-      return;
-    }
-
-    const label = selected || "链接文字";
-    const url = "https://example.com";
-    const escapedLabel = escapeLinkLabel(label);
-    const replacement = "[" + escapedLabel + "](" + url + ")";
-    if (selected) {
-      const urlStart = start + escapedLabel.length + 3;
-      replaceEditorRange(start, end, replacement, urlStart, urlStart + url.length);
-    } else {
-      replaceEditorRange(start, end, replacement, start + 1, start + 1 + label.length);
-    }
-  }
-
-  function selectedLineRange(start, end) {
-    const value = els.editor.value;
-    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-    let contentEnd = end;
-    if (end > start && value[end - 1] === "\n") contentEnd -= 1;
-    const nextBreak = value.indexOf("\n", contentEnd);
-    return { start: lineStart, end: nextBreak === -1 ? value.length : nextBreak };
-  }
-
-  function replaceSelectedLines(transform) {
-    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    const selected = els.editor.value.slice(range.start, range.end);
-    const replacement = transform(selected);
-    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-  }
-
-  function toggleHeading(level) {
-    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    const selected = els.editor.value.slice(range.start, range.end);
-    const prefix = "#".repeat(level) + " ";
-    if (!selected.trim()) {
-      const replacement = prefix + "标题";
-      replaceEditorRange(
-        range.start,
-        range.end,
-        replacement,
-        range.start + prefix.length,
-        range.start + replacement.length
-      );
-      return;
-    }
-
-    const lines = selected.split("\n");
-    const nonEmpty = lines.filter((line) => line.trim());
-    const remove = nonEmpty.every((line) => line.startsWith(prefix));
-    const replacement = lines
-      .map((line) => {
-        if (!line.trim()) return line;
-        const content = line.replace(/^#{1,6}[ \t]+/, "");
-        return remove ? content : prefix + content;
-      })
-      .join("\n");
-    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-  }
-
-  function makeParagraph() {
-    replaceSelectedLines((selected) =>
-      selected
-        .split("\n")
-        .map((line) => {
-          let content = line;
-          while (true) {
-            const next = content.replace(/^(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)/, "");
-            if (next === content) return content;
-            content = next;
-          }
-        })
-        .join("\n")
-    );
-  }
-
-  function toggleQuote() {
-    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    const selected = els.editor.value.slice(range.start, range.end);
-    if (!selected.trim()) {
-      const replacement = "> 引用";
-      replaceEditorRange(range.start, range.end, replacement, range.start + 2, range.start + replacement.length);
-      return;
-    }
-
-    const lines = selected.split("\n");
-    const nonEmpty = lines.filter((line) => line.trim());
-    const remove = nonEmpty.every((line) => RE_QUOTE.test(line));
-    const replacement = lines
-      .map((line) => {
-        if (remove) return line.replace(RE_QUOTE, "");
-        if (!line) return ">";
-        return RE_QUOTE.test(line) ? line : "> " + line;
-      })
-      .join("\n");
-    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-  }
-
-  function parseListLine(line) {
-    const match = line.match(/^(\s*)(?:(\d+)[.)]|[-*+])[ \t]+(.*)$/);
-    return match ? { indent: match[1], ordered: !!match[2], content: match[3] } : null;
-  }
-
-  function toggleList(ordered) {
-    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    const selected = els.editor.value.slice(range.start, range.end);
-    if (!selected.trim()) {
-      const prefix = ordered ? "1. " : "- ";
-      const replacement = prefix + "列表";
-      replaceEditorRange(
-        range.start,
-        range.end,
-        replacement,
-        range.start + prefix.length,
-        range.start + replacement.length
-      );
-      return;
-    }
-
-    const lines = selected.split("\n");
-    const parsed = lines.map(parseListLine);
-    const nonEmptyIndexes = lines.map((line, index) => (line.trim() ? index : -1)).filter((index) => index >= 0);
-    const remove = nonEmptyIndexes.every((index) => parsed[index] && parsed[index].ordered === ordered);
-    let number = 1;
-    const replacement = lines
-      .map((line, index) => {
-        if (!line.trim()) return line;
-        const item = parsed[index];
-        const indent = item ? item.indent : (line.match(/^\s*/) || [""])[0];
-        const content = item ? item.content : line.slice(indent.length);
-        if (remove) return indent + content;
-        const marker = ordered ? number++ + ". " : "- ";
-        return indent + marker + content;
-      })
-      .join("\n");
-    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-  }
-
-  function toggleCodeFence() {
-    const value = els.editor.value;
-    let range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    let selected = value.slice(range.start, range.end);
-    let lines = selected.split("\n");
-    let fenced =
-      lines.length >= 2 && /^[ \t]*```/.test(lines[0]) && /^[ \t]*```[ \t]*$/.test(lines[lines.length - 1]);
-
-    if (!fenced) {
-      const fences = Array.from(value.matchAll(/^[ \t]*```.*$/gm));
-      const previous = fences.filter((match) => match.index < range.start);
-      if (previous.length % 2 === 1) {
-        const opening = previous[previous.length - 1];
-        const closing = fences.find((match) => match.index >= range.start && match.index + match[0].length >= range.end);
-        if (closing) {
-          range = { start: opening.index, end: closing.index + closing[0].length };
-          selected = value.slice(range.start, range.end);
-          lines = selected.split("\n");
-          fenced = true;
-        }
-      }
-    }
-
-    if (fenced) {
-      const replacement = lines.slice(1, -1).join("\n");
-      replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-      return;
-    }
-
-    if (!selected.trim()) {
-      const replacement = "```\n代码\n```";
-      replaceEditorRange(range.start, range.end, replacement, range.start + 4, range.start + 6);
-      return;
-    }
-    const replacement = "```\n" + selected + "\n```";
-    replaceEditorRange(range.start, range.end, replacement, range.start, range.start + replacement.length);
-  }
-
-  function insertTable() {
-    const value = els.editor.value;
-    const range = selectedLineRange(els.editor.selectionStart, els.editor.selectionEnd);
-    const selected = value.slice(range.start, range.end);
-    const template = "| 标题 | 标题 |\n| --- | --- |\n| 内容 | 内容 |";
-
-    if (!selected.trim() && els.editor.selectionStart === els.editor.selectionEnd) {
-      replaceEditorRange(range.start, range.end, template, range.start + 2, range.start + 4);
-      return;
-    }
-
-    const prefix = "\n\n";
-    const suffix = range.end === value.length ? "" : "\n";
-    const replacement = prefix + template + suffix;
-    const headerStart = range.end + prefix.length + 2;
-    replaceEditorRange(range.end, range.end, replacement, headerStart, headerStart + 2);
-  }
-
-  function applyEditorCommand(command) {
-    if (command === "bold") return toggleInlineFormat("**", "粗体文本");
-    if (command === "italic") return toggleInlineFormat("*", "斜体文本");
-    if (command === "strike") return toggleInlineFormat("~~", "删除线文本");
-    if (command === "inlineCode") return toggleInlineFormat("`", "代码");
-    if (command === "link") return insertLinkTemplate();
-    if (command === "paragraph") return makeParagraph();
-    if (/^heading[1-6]$/.test(command)) return toggleHeading(Number(command.slice(-1)));
-    if (command === "quote") return toggleQuote();
-    if (command === "orderedList") return toggleList(true);
-    if (command === "unorderedList") return toggleList(false);
-    if (command === "codeFence") return toggleCodeFence();
-    if (command === "table") return insertTable();
   }
 
   function resolveEditorShortcut(event) {
@@ -1240,41 +1191,6 @@
     }
     const commands = { KeyB: "bold", KeyI: "italic", KeyK: "link", KeyT: "table" };
     return commands[event.code] || null;
-  }
-
-  function handleEditorKeydown(event) {
-    if (event.key === "Escape") {
-      setEditing(false, false);
-      return;
-    }
-
-    if (
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      els.editor.selectionStart < els.editor.selectionEnd
-    ) {
-      const marker = { "`": "`", "~": "~~", "=": "==" }[event.key];
-      if (marker) {
-        event.preventDefault();
-        toggleInlineFormat(marker, "");
-        return;
-      }
-    }
-
-    const command = resolveEditorShortcut(event);
-    if (!command) return;
-    if (command === "plainPaste") {
-      pasteAsPlainTextRequested = true;
-      clearTimeout(plainPasteTimer);
-      plainPasteTimer = setTimeout(() => {
-        pasteAsPlainTextRequested = false;
-      }, 500);
-      return;
-    }
-
-    event.preventDefault();
-    applyEditorCommand(command);
   }
 
   /** HTML → Markdown 的轻量转换，用于从浏览器/Office 复制内容后粘贴。 */
@@ -1477,27 +1393,24 @@
     const note = activeNote();
     if (!note) return;
 
+    // 统一拦截（捕获阶段注册）：所有粘贴都经由我们插入 Milkdown，
+    // 避免与 ProseMirror 默认粘贴行为重复或冲突。
+    event.preventDefault();
+    event.stopPropagation();
+
     const plainTextRequested = pasteAsPlainTextRequested;
     pasteAsPlainTextRequested = false;
     clearTimeout(plainPasteTimer);
-    if (plainTextRequested) {
-      event.preventDefault();
-      ensureEditing();
-      applyInsertedText(clipboard.getData("text/plain"));
-      return;
-    }
 
     const items = Array.from(clipboard.items || []);
     const imageItem = items.find((entry) => entry.type && entry.type.indexOf("image/") === 0);
 
+    // 图片：保存到数据目录后以相对路径插入
     if (imageItem) {
-      event.preventDefault();
       const file = imageItem.getAsFile();
       if (!file) return;
-
-      ensureEditing();
+      await ensureEditing();
       flashHint("正在保存截图…");
-
       let source = "";
       try {
         const base64 = await fileToBase64(file);
@@ -1512,49 +1425,59 @@
         flashHint("截图保存失败");
         return;
       }
-
-      applyInsertedText("\n![](" + source + ")\n", "截图已插入");
+      if (source) applyInsertedText("\n![](" + source + ")\n", "截图已插入");
       return;
     }
 
-    const selectionStart = els.editor.selectionStart;
-    const selectionEnd = els.editor.selectionEnd;
-    const selected = els.editor.value.slice(selectionStart, selectionEnd);
-    const pastedUrl = parsePasteUrl(clipboard.getData("text/plain"));
-    if (event.target === els.editor && selected && !selected.includes("\n") && pastedUrl) {
-      event.preventDefault();
-      applyInsertedText(
-        "[" + escapeLinkLabel(selected) + "](" + escapeLinkDestination(pastedUrl) + ")",
-        "已插入超链接"
+    await ensureEditing();
+    const plain = clipboard.getData("text/plain") || "";
+
+    // 纯文本粘贴（Ctrl+Shift+V）
+    if (plainTextRequested) {
+      applyInsertedText(plain);
+      return;
+    }
+
+    // URL 智能链接：选中文本 + 粘贴 URL → 把选区转成链接
+    const sel = getMilkdownSelection();
+    const pastedUrl = parsePasteUrl(plain);
+    if (sel && sel.text && !sel.text.includes("\n") && pastedUrl) {
+      replaceMilkdownRange(
+        "[" + escapeLinkLabel(sel.text) + "](" + escapeLinkDestination(pastedUrl) + ")",
+        { from: sel.from, to: sel.to }
       );
+      flashHint("已插入超链接");
       return;
     }
 
+    // HTML 粘贴 → 转 Markdown
     const html = clipboard.getData("text/html");
-    if (!html || !html.trim()) return;
-
-    let markdown = "";
-    try {
-      markdown = htmlToMarkdown(html);
-    } catch (error) {
-      console.error("HTML 转换失败", error);
+    if (html && html.trim()) {
+      let markdown = "";
+      try {
+        markdown = htmlToMarkdown(html);
+      } catch (error) {
+        console.error("HTML 转换失败", error);
+      }
+      if (markdown) {
+        applyInsertedText("\n" + markdown + "\n", "已把 HTML 转换为 Markdown");
+        return;
+      }
     }
-    if (!markdown) return;
 
-    event.preventDefault();
-    ensureEditing();
-    applyInsertedText("\n" + markdown + "\n", "已把 HTML 转换为 Markdown");
+    // 普通文本
+    applyInsertedText(plain);
   }
 
   /* ---------------- 文件拖拽 ---------------- */
 
   const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 
-  function insertDroppedFiles(paths) {
+  async function insertDroppedFiles(paths) {
     if (activeTab !== "note" || settingsOpen) return;
     const note = activeNote();
     if (!note) return;
-    ensureEditing();
+    await ensureEditing();
     const snippet = paths
       .map((file) => (IMAGE_FILE_RE.test(file) ? "![](" + file + ")" : file))
       .join("\n");
@@ -2038,7 +1961,7 @@
       if (ok) flashHint(next ? "窗口已置顶" : "已取消置顶");
     });
 
-    document.addEventListener("paste", handlePaste);
+    document.addEventListener("paste", handlePaste, true);
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && settingsOpen) {
@@ -2081,17 +2004,6 @@
         flashHint("编辑模式下可修改链接");
       }
     });
-
-    els.editor.addEventListener("input", () => {
-      const note = activeNote();
-      if (!note) return;
-      note.content = els.editor.value;
-      note.updatedAt = now();
-      refreshMeta(note);
-      scheduleSave();
-    });
-
-    els.editor.addEventListener("keydown", handleEditorKeydown);
 
     els.noteTitle.addEventListener("input", () => {
       const note = activeNote();
@@ -2161,7 +2073,6 @@
         note.content = "";
         note.updatedAt = now();
         els.noteTitle.value = "";
-        els.editor.value = "";
         refreshMeta(note);
         renderNote();
         scheduleSave();

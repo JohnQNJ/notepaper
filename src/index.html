@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>小便签</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="main.css" />
   </head>
   <body>
     <div class="app">
@@ -61,7 +61,7 @@
 
           <div class="note-body">
             <div id="preview" class="preview"></div>
-            <textarea id="editor" class="editor hidden" spellcheck="false" placeholder="支持 Markdown：**粗体**、*斜体*、~~删除线~~、# 标题、`代码`、> 引用、表格…"></textarea>
+            <div id="milkdown-editor" class="milkdown-editor hidden"></div>
           </div>
 
           <div class="foot-hint">
@@ -188,6 +188,6 @@
       </main>
     </div>
 
-    <script src="main.js"></script>
+    <script type="module" src="main.js"></script>
   </body>
 </html>

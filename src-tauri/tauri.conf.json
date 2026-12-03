@@ -4,7 +4,9 @@
   "version": "0.2.0",
   "identifier": "com.notepaper.sticky",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../dist",
+    "beforeDevCommand": "npm run dev:web",
+    "beforeBuildCommand": "npm run build:web"
   },
   "app": {
     "withGlobalTauri": true,
