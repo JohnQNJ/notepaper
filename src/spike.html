@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>milkup-editor spike</title>
+  </head>
+  <body>
+    <div class="spike">
+      <header class="spike-bar">
+        <strong>milkup-editor spike</strong>
+        <button id="roundtrip">往返校验</button>
+        <button id="themeLight">浅色</button>
+        <button id="themeDark">深色</button>
+        <button id="sourceView">源码视图</button>
+        <span id="spike-status">加载中…</span>
+      </header>
+      <textarea id="spike-input" spellcheck="false"></textarea>
+      <pre id="spike-diff"></pre>
+      <div id="spike-editor"></div>
+    </div>
+    <script type="module" src="./spike.js"></script>
+  </body>
+</html>
