@@ -4,6 +4,7 @@
   "version": "0.2.0",
   "identifier": "com.notepaper.sticky",
   "build": {
+    "devUrl": "http://localhost:1420",
     "frontendDist": "../dist",
     "beforeDevCommand": "npm run dev:web",
     "beforeBuildCommand": "npm run build:web"

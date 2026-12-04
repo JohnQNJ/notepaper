@@ -799,6 +799,149 @@ fn save_image(app: tauri::AppHandle, data: String) -> Result<SavedImage, String>
     })
 }
 
+/// 网络图片另存到图片目录：按 alt / URL 文件名生成新的本地文件名，返回相对路径。
+#[tauri::command]
+async fn save_image_from_url(
+    app: tauri::AppHandle,
+    url: String,
+    name: Option<String>,
+) -> Result<SavedImage, String> {
+    let source = url.trim().to_string();
+    if !(source.starts_with("http://") || source.starts_with("https://")) {
+        return Err("只支持 http/https 图片地址".to_string());
+    }
+
+    let settings = read_settings(&app);
+    let (_, data_dir, images_dir) = resolve_settings(&app, &settings)?;
+    fs::create_dir_all(&images_dir).map_err(|err| err.to_string())?;
+
+    let client = reqwest::Client::builder()
+        // 不少图床会拒绝没有 UA 的请求（如 Wikimedia 直接 403）
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) notepaper/0.2")
+        .build()
+        .map_err(|err| format!("下载失败：{err}"))?;
+    let response = client
+        .get(&source)
+        .send()
+        .await
+        .map_err(|err| format!("下载失败：{err}"))?;
+    if !response.status().is_success() {
+        return Err(format!("下载失败：HTTP {}", response.status()));
+    }
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|err| format!("读取图片失败：{err}"))?;
+    if bytes.is_empty() {
+        return Err("下载到的图片是空的".to_string());
+    }
+
+    let ext = url_image_ext(&source)
+        .or_else(|| mime_image_ext(&mime))
+        .unwrap_or_else(|| "png".to_string());
+    let stem = image_stem(name.as_deref(), &source);
+    let path = unique_image_path(&images_dir, &stem, &ext);
+    fs::write(&path, &bytes).map_err(|err| err.to_string())?;
+
+    let relative = path
+        .strip_prefix(&data_dir)
+        .ok()
+        .map(|rest| rest.to_string_lossy().replace('\\', "/"));
+
+    Ok(SavedImage {
+        path: path.to_string_lossy().to_string(),
+        relative,
+    })
+}
+
+/// 取 URL 最后一段（去掉 query/hash 并做百分号解码）。
+fn url_last_segment(url: &str) -> String {
+    let without_query = url.split(['?', '#']).next().unwrap_or("");
+    let last = without_query.rsplit('/').next().unwrap_or("");
+    percent_encoding::percent_decode_str(last)
+        .decode_utf8_lossy()
+        .to_string()
+}
+
+fn url_image_ext(url: &str) -> Option<String> {
+    let last = url_last_segment(url);
+    let (_, ext) = last.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+    ) {
+        Some(ext)
+    } else {
+        None
+    }
+}
+
+fn mime_image_ext(mime: &str) -> Option<String> {
+    let normalized = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match normalized.as_str() {
+        "image/png" => Some("png".to_string()),
+        "image/jpeg" => Some("jpg".to_string()),
+        "image/gif" => Some("gif".to_string()),
+        "image/webp" => Some("webp".to_string()),
+        "image/bmp" => Some("bmp".to_string()),
+        "image/svg+xml" => Some("svg".to_string()),
+        _ => None,
+    }
+}
+
+/// 本地文件名：优先用图片 alt 文本，否则用 URL 里的文件名，再退回 image。
+fn image_stem(name: Option<&str>, url: &str) -> String {
+    let raw = match name.map(|value| value.trim()).filter(|value| !value.is_empty()) {
+        Some(value) => value.to_string(),
+        None => {
+            let last = url_last_segment(url);
+            match last.rsplit_once('.') {
+                Some((stem, _)) => stem.to_string(),
+                None => last,
+            }
+        }
+    };
+    let mut cleaned = String::new();
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ' ' {
+            cleaned.push(ch);
+        } else {
+            cleaned.push('_');
+        }
+    }
+    let trimmed = cleaned
+        .trim_matches(|ch: char| ch == '_' || ch.is_whitespace())
+        .to_string();
+    let limited: String = trimmed.chars().take(40).collect();
+    if limited.is_empty() {
+        "image".to_string()
+    } else {
+        limited
+    }
+}
+
+fn unique_image_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let mut candidate = dir.join(format!("{stem}.{ext}"));
+    let mut index = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}-{index}.{ext}"));
+        index += 1;
+    }
+    candidate
+}
+
 fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1186,6 +1329,7 @@ pub fn run() {
             load_store,
             save_store,
             save_image,
+            save_image_from_url,
             export_backup,
             import_backup,
             pick_backup_target,

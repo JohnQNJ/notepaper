@@ -5,11 +5,15 @@
 ## 功能特性
 
 - **待办 / 笔记双 Tab**：轻量待办清单与 Markdown 笔记共存
-- **Markdown 实时预览**：粗体、斜体、删除线、标题、行内代码、代码块、引用、表格、列表、任务列表、链接、图片、分隔线
-- **代码块渲染**：围栏代码块带语言标签、一键复制与轻量语法高亮（JS/TS、Python、Rust、Java、Go、C/C++、C#、HTML/XML、CSS、Shell、SQL、JSON 等）
+- **默认即时编辑**：打开即进入 Milkdown 即时渲染编辑态，所见即所得，可一键切换阅读态
+- **Markdown 实时预览**：粗体、斜体、删除线、高亮（`==文本==`）、标题、行内代码、代码块、引用、表格、列表、任务列表、链接、图片、分隔线、行内/块级公式（KaTeX）
+- **表格快速编辑**：输入 `|a|b|` 回车自动建表，光标落到首个空单元格；当前单元格有描边高亮，选中单元格区域有半透明覆盖；光标在表内时浮出工具栏，支持增删行/列、上移下移行、左移右移列、左中右对齐
+- **源码内联编辑**：像 Typora 一样，光标进入链接、图片、粗体、斜体、删除线、行内代码、高亮、标题、分隔线、公式时，正文里直接展开对应 Markdown 源码（`[文本](url)`、`**文本**`、`# 标题`、`---`、`$x^2$` 等）可原地修改；光标移开、或按空格/回车后立刻折回渲染态，不弹任何浮层，源码也不会被序列化转义
+- **代码块渲染**：编辑态与阅读态都带语法高亮（语言角标 + 主题配色），阅读态额外提供一键复制；支持 JS/TS、Python、Rust、Java、Go、C/C++、C#、HTML/XML、CSS、Shell、SQL、JSON 等
 - **可编辑主题**：粉樱、暗夜、薄荷、素纸四套主题保存在数据目录的 `themes/*.json`，支持自定义 CSS 变量及单独导入导出
 - **截图粘贴**：在编辑区按 `Ctrl+V`，剪贴板截图自动落盘，并以**相对路径**（`images/xxx.png`）插入 Markdown
-- **HTML 粘贴转 Markdown**：从浏览器/Office 复制富文本，粘贴时自动转换为标题、列表、加粗、链接、表格、引用等 Markdown 语法
+- **HTML 粘贴转 Markdown**：从浏览器/Office 复制富文本，粘贴时自动转换为标题、列表、加粗、链接、表格、引用等 Markdown 语法；纯文本（含网址）按字面插入，不会被自动转成链接
+- **图片右键菜单**：网络图片可「保存图片到本地」——下载到图片目录、按 alt 文本重命名并改写成相对路径；本地图片可打开所在目录、复制地址、复制图片、删除图片
 - **文件拖拽**：把图片或任意文件拖进窗口，自动插入绝对路径（图片会直接以 Markdown 图片渲染）
 - **数据备份**：设置中一键导出/导入 zip 备份，包含 `data.json`、主题与数据目录内的图片，可整体迁移到另一台电脑
 - **多笔记管理**：新建、切换、删除，标题即笔记名
@@ -29,8 +33,13 @@
 | 桌面容器 | Tauri 2.12 |
 | 后端 | Rust 1.92（MSVC toolchain） |
 | 渲染引擎 | WebView2（Windows 10/11 自带） |
-| 前端 | 原生 HTML / CSS / JavaScript，无框架、无打包器 |
-| Markdown | 手写轻量解析器（`src/main.js`） |
+| 前端 | Vue 3（`<script setup>`，仅用于界面外壳与面板）+ 原生 DOM |
+| 构建 | Vite（`@vitejs/plugin-vue`，`npm run build:web` 产物在 `dist/`） |
+| Markdown 阅读态 | 手写轻量解析器（`src/lib/markdown.js`） |
+| Markdown 编辑态 | Milkdown（`@milkdown/kit`，约 760KB，按需懒加载，不进首屏包） |
+| 界面分工 | Vue 只渲染外壳与面板；Milkdown/ProseMirror、阅读态预览、粘贴、备份等仍由原生模块接管，模板中不给这些容器加动态绑定，避免框架重渲染打碎编辑器 DOM |
+| 代码高亮 | 自研正则分词（`src/lib/highlight.js`），阅读态输出 HTML、编辑态输出 Decoration，两处共用同一套规则，无第三方依赖 |
+| 公式 | `remark-math` 负责 `$...$` / `$$...$$` 的解析与序列化，KaTeX 渲染；两者都按需动态载入（KaTeX 约 260KB 单独分包），首屏不含公式相关代码 |
 | 存储 | 本地 JSON 文件（原子写入） |
 
 ## 快速开始
@@ -95,23 +104,27 @@ npm run build
 | 删除线 | `Alt+Shift+5` |
 | 行内代码 | ``Ctrl+Shift+` `` |
 | 选中文字快速包裹 | 选中单行文字后按 `` ` ``、`~` 或 `=`，生成行内代码、删除线或高亮 |
-| 插入超链接 | `Ctrl+K` |
+| 插入超链接 | `Ctrl+K`（插入 `[文本](url)` 源码并选中 URL，可直接粘贴覆盖） |
+| 手写行内语法 | 键入 `[文本](url)`、`![描述](路径)`、`**文本**`、`*文本*`、`~~文本~~`、`` `代码` ``、`==文本==`、`$公式$` 后光标停留即展开源码，按空格或回车折回渲染态；块级公式输入 `$$ ` 建块 |
 | 普通段落 / 1–6 级标题 | `Ctrl+0` / `Ctrl+1`…`Ctrl+6` |
 | 引用 | `Ctrl+Shift+Q` |
 | 有序 / 无序列表 | `Ctrl+Shift+[` / `Ctrl+Shift+]` |
 | 围栏代码块 | `Ctrl+Shift+K` |
 | 插入 2 列表格 | `Ctrl+T` |
+| 表格内回车建表 | 段落中输入 `\|a\|b\|` 后按 `Enter` |
+| 代码块内退出 | 光标在代码块末尾时按 `Enter` |
+| 编辑 / 预览切换 | 标题栏铅笔按钮 |
 | 粘贴截图 | `Ctrl+V`（笔记页） |
 | 粘贴富文本 | `Ctrl+V`（自动 HTML → Markdown） |
 | 纯文本粘贴 | `Ctrl+Shift+V`（不转换 HTML） |
 | 选中文字生成链接 | 选中单行文字后 `Ctrl+V` 粘贴 HTTP/HTTPS URL |
 | 拖拽文件 | 拖入窗口（自动插入绝对路径） |
-| 开始编辑 | 双击正文 / 点击铅笔按钮 |
-| 退出编辑 | `Esc` |
 | 标题进入正文编辑 | 标题输入框内 `Enter` |
 | 添加待办 | 输入框内 `Enter` |
 
 行内格式再次执行可移除标记；空选区会插入带占位文字的模板。标题、引用、列表和代码块支持多行选区，整个操作只需一次 `Ctrl+Z` 即可撤销。
+
+打开笔记即处于编辑态，阅读态通过标题栏的铅笔按钮切换，不再需要双击正文或按 `Esc`。
 
 ## Markdown 语法
 
@@ -131,15 +144,23 @@ npm run build
 | `[文本](链接)` | 链接 |
 | `![描述](路径)` | 图片 |
 | `---` | 分隔线 |
+| `$x^2$` | 行内公式（KaTeX 渲染） |
+| `$$E=mc^2$$` | 块级公式，编辑态输入 `$$ ` + 回车即可建块 |
 
 ## 目录结构
 
 ```
 notepaper/
-├─ src/                     # 前端（由 Tauri 直接加载，无构建步骤）
-│  ├─ index.html
+├─ src/                     # 前端源码（Vite 构建，产物在 dist/）
+│  ├─ index.html            # 只保留 #app 挂载点
 │  ├─ styles.css
-│  └─ main.js               # 状态、Markdown 解析、设置、截图粘贴
+│  ├─ main.js               # 挂载 Vue 外壳 + 启动流程、事件绑定
+│  ├─ store.js              # 全局状态（reactive）与持久化入口
+│  ├─ app/                  # Vue 组件：外壳、标题栏、笔记/待办/设置面板
+│  ├─ lib/                  # 无状态工具：DOM、Markdown 解析、快捷键、路径、提示
+│  └─ features/             # 功能模块：笔记、设置、窗口、Milkdown 编辑器、粘贴
+├─ test/
+│  └─ cdp-regression.mjs    # CDP 驱动的功能回归测试
 ├─ src-tauri/
 │  ├─ src/lib.rs            # Rust 后端：存储、设置、主题、目录选择、图片协议
 │  ├─ src/themes/           # 首次启动写入数据目录的内置主题 JSON
@@ -152,9 +173,54 @@ notepaper/
 ├─ docs/THEMES.md           # 自定义主题与可编辑变量说明
 ├─ docs/WINDOW_MATERIALS.md # Tauri Windows 材质调研与实现说明
 ├─ docs/DEBUGGING.md        # CDP、DWM、真实截图与持久化调试手册
+├─ vite.config.mjs
 ├─ package.json
 └─ README.md
 ```
+
+## 功能测试
+
+`test/cdp-regression.mjs` 通过 Chrome DevTools Protocol 驱动正在运行的窗口，覆盖编辑器的关键交互：默认编辑态、任务列表、回车建表、表格工具栏（增删/移动行列、对齐）、表格内公式的阅读态渲染、代码块退出、各语法（链接、图片、粗体、斜体、删除线、行内代码、高亮、标题、分隔线、行内/块级公式）的源码内联展开与折回，图片地址下划线与多余 `!` 的回归、粘贴网址保持纯文本、公式的编辑态与阅读态 KaTeX 渲染，以及空段落序列化。
+
+测试脚本只依赖 Node 内置的 `fetch` 与 `WebSocket`（Node 22+），无需安装额外依赖。
+
+**1. 以 CDP 调试端口启动**
+
+`WebView2` 需要额外传入远程调试参数：
+
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222'
+npm run dev
+```
+
+默认数据目录是 `%APPDATA%\com.notepaper.sticky\data.json`。若不想影响真实笔记，可复制 `src-tauri/tauri.conf.json` 为 `src-tauri/tauri.test.conf.json`，把 `identifier` 改成独立值（例如 `com.notepaper.sticky.test`），再使用它启动：
+
+```powershell
+npm run dev -- --config src-tauri/tauri.test.conf.json
+```
+
+此时数据落在 `%APPDATA%\com.notepaper.sticky.test\data.json`。
+
+**2. 运行测试**
+
+```powershell
+# 基础项（不含空段落序列化检查）
+node test/cdp-regression.mjs
+
+# 连同空段落序列化一起验证（读取落盘 data.json）
+$env:NOTEPAPER_DATA_JSON="$env:APPDATA\com.notepaper.sticky.test\data.json"
+node test/cdp-regression.mjs
+```
+
+端口不是 9222 时用 `CDP_PORT` 指定：
+
+```powershell
+$env:CDP_PORT='9333'; node test/cdp-regression.mjs
+```
+
+脚本逐项打印 `PASS` / `FAIL`，末尾给出汇总；全部通过时退出码为 0，否则为 1，可直接接入 CI。
+
+> 测试会改写当前笔记内容并在确有需要时重载页面，请务必使用测试配置或不重要的数据目录运行。
 
 ## 已知限制
 
