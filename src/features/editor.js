@@ -320,15 +320,31 @@ export function focusEditor() {
 
 /* ------------------------------------------------------------ 插入内容 */
 
-/** 在光标所在块之后插入一批块级节点。 */
+/** 在光标所在块之后插入一批块级节点，并把光标移到插入内容的末尾。 */
 function insertBlocks(nodes) {
-  if (!mounted || !nodes.length) return;
+  if (!mounted || !nodes) return;
+  // Fragment 只有 size/childCount，没有 length，两种入参都要兼容
+  const count = Array.isArray(nodes) ? nodes.length : nodes.size;
+  if (!count) return;
   const { view } = mounted;
   const { state } = view;
   const { $from } = state.selection;
-  // 插到最外层块之后：块级内容不能塞进段落内部
-  const pos = $from.depth > 0 ? $from.after(1) : $from.pos;
-  const tr = state.tr.insert(pos, nodes);
+  const size = Array.isArray(nodes)
+    ? nodes.reduce((sum, node) => sum + node.nodeSize, 0)
+    : nodes.size;
+
+  // 空文档（只有一个空段落）时直接替换掉它，避免粘贴内容上方多出空行
+  const replaceEmpty =
+    state.doc.childCount === 1 &&
+    $from.depth === 1 &&
+    $from.parent.content.size === 0;
+  // 其余情况插到最外层块之后：块级内容不能塞进段落内部
+  const insertPos = $from.depth > 0 ? $from.after(1) : $from.pos;
+  const from = replaceEmpty ? $from.before(1) : insertPos;
+  const to = replaceEmpty ? $from.after(1) : insertPos;
+
+  const tr = state.tr.replaceWith(from, to, nodes);
+  tr.setSelection(api.Selection.near(tr.doc.resolve(from + size)));
   view.dispatch(tr.scrollIntoView());
 }
 

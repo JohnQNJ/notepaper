@@ -508,6 +508,24 @@ check(
   pastedUrl.slice(0, 160)
 );
 
+// 粘贴 HTML：走 htmlToMarkdown → parseMarkdown → 插入块级内容
+await clearEditor();
+await evalJs(
+  `(()=>{const dt=new DataTransfer();dt.setData('text/html','<h2>标题一</h2><p>正文<strong>粗体</strong>和<a href="https://a.com/x">链接</a>。</p><ul><li>甲</li><li>乙</li></ul>');dt.setData('text/plain','标题一 正文粗体和链接。 甲 乙');const ev=new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true});document.activeElement.dispatchEvent(ev);})()`
+);
+await sleep(1200);
+const pastedHtmlMd = await evalJs(
+  `window.__editor ? window.__editor.getMarkdown().replace(/\\u00a0/g, ' ') : ""`
+);
+check(
+  "粘贴 HTML：转换为标题/粗体/链接/列表",
+  String(pastedHtmlMd).includes("## 标题一") &&
+    String(pastedHtmlMd).includes("**粗体**") &&
+    String(pastedHtmlMd).includes("[链接](https://a.com/x)") &&
+    String(pastedHtmlMd).includes("- 甲"),
+  JSON.stringify(pastedHtmlMd).slice(0, 180)
+);
+
 // 图片是块级节点：手打 `![alt](src)` 后变成图片块
 await clearEditor();
 await typeChars("![图](a.png)", 40);
