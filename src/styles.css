@@ -25,6 +25,9 @@
   --code-bg: rgba(255, 255, 255, 0.66);
   --code-head: rgba(255, 255, 255, 0.5);
   --code-text: #332838;
+  /* 透明毛玻璃：代码块、表格、行内代码不再铺白底，改为透出背景 + 高斯模糊 */
+  --glass-blur: blur(18px) saturate(1.08);
+  --glass-tint: color-mix(in srgb, var(--plum) 7%, transparent);
   --token-keyword: #a0357a;
   --token-string: #2f7a4f;
   --token-number: #a4601c;
@@ -707,7 +710,9 @@ body.dragging .app::after {
 .preview code {
   padding: 1px 5px;
   border-radius: 5px;
-  background: var(--surface-strong);
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   box-shadow: inset 0 0 0 1px var(--line);
   font-family: var(--mono-font);
   font-size: 12.5px;
@@ -717,7 +722,9 @@ body.dragging .app::after {
 .code-block {
   margin: 10px 0;
   border-radius: 9px;
-  background: var(--code-bg);
+  background: transparent;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
 }
@@ -728,7 +735,7 @@ body.dragging .app::after {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 9px;
-  background: var(--code-head);
+  background: transparent;
   border-bottom: 1px solid var(--line);
 }
 
@@ -829,7 +836,9 @@ body.dragging .app::after {
   margin: 10px 0;
   border-collapse: collapse;
   font-size: 12.5px;
-  background: var(--surface);
+  background: transparent;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -847,7 +856,7 @@ body.dragging .app::after {
 
 .preview th {
   font-weight: 700;
-  background: var(--surface-strong);
+  background: var(--glass-tint);
 }
 
 /* 悬停单元格：极轻的强调，帮助定位行列（参考官方 table-block 的 hover 提示） */

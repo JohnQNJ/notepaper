@@ -63,9 +63,17 @@ function applyThemeVars(root) {
   style.setProperty("--primary-color", "var(--plum)");
   style.setProperty("--secondary-color", "var(--plum-2)");
   style.setProperty("--border-color", "var(--line)");
-  style.setProperty("--background-color-code", "var(--code-bg)");
   style.setProperty("--placeholder-color", "var(--ink-soft)");
   style.setProperty("--selected-background-color", "var(--tint-strong)");
+  // 代码块 / 表格 / 引用等内部表面默认是 #f6f8fa 白底，这里改成透明，
+  // 让窗口背景（材质模糊或主题渐变）透出来，只保留边框区分层次
+  style.setProperty("--background-color-1", "transparent");
+  style.setProperty("--background-color-2", "transparent");
+  style.setProperty("--background-color-3", "transparent");
+  style.setProperty("--background-color-code", "transparent");
+  style.setProperty("--text-color-2", "var(--ink-soft)");
+  style.setProperty("--text-color-3", "var(--ink-soft)");
+  style.setProperty("--hover-color", "var(--tint)");
   // 正文已经有内边距，编辑器自己别再留 32px
   style.setProperty("--milkup-editor-padding", "0px");
 }
