@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Milkup Instant Editor</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">M</span>
+          <span class="brand-text">
+            <strong>Milkup</strong>
+            <small>Instant Editor</small>
+          </span>
+        </div>
+
+        <div class="toolbar">
+          <label class="control">
+            <span>主题</span>
+            <select id="theme-select">
+              <option value="auto">跟随系统</option>
+              <option value="light">亮色</option>
+              <option value="dark">暗色</option>
+            </select>
+          </label>
+
+          <label class="control checkbox">
+            <input type="checkbox" id="source-view" />
+            <span>源码语法</span>
+          </label>
+
+          <label class="control checkbox">
+            <input type="checkbox" id="readonly" />
+            <span>只读</span>
+          </label>
+
+          <button class="button" id="copy-markdown" type="button">复制 Markdown</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <div id="editor" class="editor-shell"></div>
+      </main>
+
+      <footer class="statusbar">
+        <span id="stats">0 字符</span>
+        <span class="spacer"></span>
+        <span class="hint">Ctrl / ⌘ + F 搜索 · Ctrl / ⌘ + S 不会触发保存</span>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/demo/main.ts"></script>
+  </body>
+</html>

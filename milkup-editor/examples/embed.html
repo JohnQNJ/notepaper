@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Milkup Editor · script 标签嵌入示例</title>
+    <link rel="stylesheet" href="../dist/milkup-editor.css" />
+    <link rel="stylesheet" href="../dist/katex.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f3f5f9;
+      }
+      .card {
+        max-width: 860px;
+        height: 620px;
+        margin: 0 auto;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid #dbe1ea;
+        border-radius: 14px;
+        box-shadow: 0 16px 48px rgba(46, 52, 64, 0.12);
+      }
+      .toolbar {
+        display: flex;
+        gap: 8px;
+        margin: 0 auto 14px;
+        max-width: 860px;
+      }
+      button {
+        padding: 7px 12px;
+        font: inherit;
+        cursor: pointer;
+        background: #fff;
+        border: 1px solid #dbe1ea;
+        border-radius: 8px;
+      }
+      code {
+        padding: 2px 6px;
+        background: #e8edf5;
+        border-radius: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button id="theme">切换主题</button>
+      <span style="align-self: center; color: #6b7688">
+        通过 <code>Milkup.mountMilkupEditor()</code> 挂载
+      </span>
+    </div>
+
+    <div class="card" id="editor"></div>
+
+    <script src="../dist/milkup-editor.umd.js"></script>
+    <script>
+      const editor = Milkup.mountMilkupEditor("#editor", {
+        theme: "light",
+        content: [
+          "# 嵌入成功",
+          "",
+          "这个页面只引入了两个文件：",
+          "",
+          "- `milkup-editor.umd.js`",
+          "- `milkup-editor.css`",
+          "",
+          "然后调用 `Milkup.mountMilkupEditor()` 就可以获得完整的即时渲染编辑器。",
+          "",
+          "> 正在编辑的内容始终是 Markdown，可通过 `editor.getMarkdown()` 获取。",
+          "",
+          "行内公式 $E = mc^2$：",
+          "",
+          "$$",
+          "\\int_0^1 x^2\\,dx = \\frac{1}{3}",
+          "$$",
+          "",
+          "```js",
+          "const editor = Milkup.mountMilkupEditor('#editor', { content: '# Hi' });",
+          "```",
+        ].join("\n"),
+      });
+
+      document.querySelector("#theme").addEventListener("click", () => {
+        const next = editor.getResolvedTheme() === "dark" ? "light" : "dark";
+        editor.setTheme(next);
+        document.body.style.background = next === "dark" ? "#232830" : "#f3f5f9";
+      });
+    </script>
+  </body>
+</html>

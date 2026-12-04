@@ -12,7 +12,8 @@
 import { mountMilkupEditor } from "milkup-editor";
 import "milkup-editor/style.css";
 import "milkup-editor/katex.css";
-import { imageSrc, isRelativeRef } from "./lib/image-path.js";
+import { imageSrc, isRelativeRef, setDataDir } from "./lib/image-path.js";
+import { invoke } from "./lib/tauri.js";
 
 const SAMPLE = [
   "# 标题",
@@ -52,6 +53,19 @@ const els = {
   diff: document.querySelector("#spike-diff"),
   status: document.querySelector("#spike-status"),
 };
+
+// 图片相对路径要先知道数据目录，才能在渲染时拼成 notepaper:// 协议
+async function syncDataDirFromApp() {
+  if (!invoke) return;
+  try {
+    const settings = await invoke("get_settings");
+    if (settings && settings.dataDir) setDataDir(settings.dataDir);
+  } catch (error) {
+    console.warn("读取数据目录失败", error);
+  }
+}
+
+await syncDataDirFromApp();
 
 const editor = mountMilkupEditor(els.editor, {
   content: SAMPLE,

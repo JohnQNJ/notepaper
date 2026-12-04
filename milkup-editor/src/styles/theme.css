@@ -1,0 +1,94 @@
+@import "./reset.css";
+@import "./milkup.css";
+
+/*
+ * 独立运行/嵌入时的默认主题。
+ * 所有变量都收敛在 .milkup-root 上，不污染宿主页面。
+ */
+.milkup-root {
+  --primary-color: #5e81ac;
+  --secondary-color: #88c0d0;
+  --background-color: #eceff4;
+  --background-color-1: #ffffff;
+  --background-color-2: #e5e9f0;
+  --background-color-3: #d8dee9;
+  --background-color-code: #f2f4f8;
+  --text-color: #2e3440;
+  --text-color-1: #3b4252;
+  --text-color-2: #4c566a;
+  --text-color-3: #616e88;
+  --placeholder-color: #9aa3b8;
+  --border-color: #d8dee9;
+  --border-color-1: #c7cdd8;
+  --border-color-2: #b8c1d1;
+  --hover-color: rgba(94, 129, 172, 0.1);
+  --hover-background-color: rgba(94, 129, 172, 0.05);
+  --active-color: rgba(94, 129, 172, 0.2);
+  --active-line-color: rgba(94, 129, 172, 0.15);
+  --selected-color: rgba(46, 52, 64, 0.7);
+  --selected-background-color: rgba(136, 192, 208, 0.3);
+  --primary-color-transparent: rgba(94, 129, 172, 0.25);
+  --blockquote-alert-color: #5e81ac;
+  --milkup-editor-padding: 32px;
+  --milkup-font-size-code: 16px;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color-scheme: light;
+  color: var(--text-color);
+  background: var(--background-color);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.milkup-root[data-milkup-theme="dark"] {
+  --primary-color: #88c0d0;
+  --secondary-color: #81a1c1;
+  --background-color: #2e3440;
+  --background-color-1: #3b4252;
+  --background-color-2: #434c5e;
+  --background-color-3: #4c566a;
+  --background-color-code: #262b34;
+  --text-color: #eceff4;
+  --text-color-1: #e5e9f0;
+  --text-color-2: #d8dee9;
+  --text-color-3: #aeb3bb;
+  --placeholder-color: #9aa3b8;
+  --border-color: #4c566a;
+  --border-color-1: #5a6781;
+  --border-color-2: #677996;
+  --hover-color: rgba(136, 192, 208, 0.15);
+  --hover-background-color: rgba(136, 192, 208, 0.1);
+  --active-color: rgba(136, 192, 208, 0.25);
+  --active-line-color: rgba(136, 192, 208, 0.2);
+  --selected-color: rgba(236, 239, 244, 0.8);
+  --selected-background-color: rgba(94, 129, 172, 0.5);
+  --primary-color-transparent: rgba(136, 192, 208, 0.25);
+  --blockquote-alert-color: #88c0d0;
+
+  color-scheme: dark;
+}
+
+/* 编辑器挂载层：让 .milkup-editor 的 flex: 1 正常生效 */
+.milkup-root > .milkup-mount {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.milkup-root > .milkup-mount > .milkup-editor {
+  flex: 1;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+/* 无外层容器时，直接创建的编辑器也能得到可读的默认排版 */
+.milkup-editor {
+  box-sizing: border-box;
+}
