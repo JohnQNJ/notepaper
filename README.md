@@ -64,8 +64,8 @@ npm run build
 
 产物位于：
 
-- `src-tauri/target/release/bundle/nsis/notepaper_0.2.0_x64-setup.exe`（NSIS 安装包，推荐）
-- `src-tauri/target/release/bundle/msi/notepaper_0.2.0_x64_en-US.msi`（MSI 安装包）
+- `src-tauri/target/release/bundle/nsis/notepaper_0.3.0_x64-setup.exe`（NSIS 安装包，推荐）
+- `src-tauri/target/release/bundle/msi/notepaper_0.3.0_x64_en-US.msi`（MSI 安装包）
 - `src-tauri/target/release/notepaper.exe`（免安装可执行文件）
 
 安装包未做代码签名，首次安装时 Windows SmartScreen 可能提示"未知发布者"，点"更多信息 → 仍要运行"即可。

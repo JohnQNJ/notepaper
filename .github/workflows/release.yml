@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: Release tag (for example v0.2.0)
+        description: Release tag (for example v0.3.0)
         required: true
-        default: v0.2.0
+        default: v0.3.0
         type: string
   push:
     tags:
@@ -28,13 +28,22 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            milkup-editor/package-lock.json
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      # 编辑器内核以子项目形式内置，dist 不进仓库，必须先构建再装主项目依赖
+      - name: Build vendored editor core
+        run: |
+          npm ci --prefix milkup-editor
+          npm run build:milkup
 
       - name: Install frontend dependencies
         run: npm ci

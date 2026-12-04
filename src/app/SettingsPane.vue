@@ -223,7 +223,7 @@ async function chooseTheme(theme) {
 
       <div class="settings-bottom">
         <button id="resetDirs" class="link-btn" @click="resetDirs">恢复默认路径</button>
-        <span class="settings-version">小便签 v0.2.0</span>
+        <span class="settings-version">小便签 v0.3.0</span>
       </div>
       <div id="settingsMsg" class="settings-msg">{{ ui.settingsMsg }}</div>
     </div>

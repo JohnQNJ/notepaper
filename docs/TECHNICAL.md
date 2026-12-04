@@ -421,8 +421,8 @@ npm run build    # tauri build
 产物：
 
 ```
-src-tauri/target/release/bundle/nsis/notepaper_0.2.0_x64-setup.exe
-src-tauri/target/release/bundle/msi/notepaper_0.2.0_x64_en-US.msi
+src-tauri/target/release/bundle/nsis/notepaper_0.3.0_x64-setup.exe
+src-tauri/target/release/bundle/msi/notepaper_0.3.0_x64_en-US.msi
 src-tauri/target/release/notepaper.exe
 ```
 
