@@ -1,7 +1,7 @@
-/**
+﻿/**
  * 粘贴与原生文件拖拽。
  *
- * 粘贴在**捕获阶段**统一拦截，所有内容都经 Milkdown 插入，
+ * 粘贴在**捕获阶段**统一拦截，所有内容都经编辑器插入，
  * 避免与 ProseMirror 默认粘贴行为重复插入。支持四类内容：
  * 1. 剪贴板图片 → 保存到图片目录后插入相对路径
  * 2. Ctrl+Shift+V 纯文本
@@ -14,7 +14,7 @@ import { invoke, webview } from "../lib/tauri.js";
 import { htmlToMarkdown } from "../lib/html-to-markdown.js";
 import { flashHint } from "../lib/hint.js";
 import { applyInsertedText, ensureEditing } from "./notes.js";
-import { insertMilkdownText } from "./milkdown.js";
+import { insertEditorText } from "./editor.js";
 
 /** 可当作图片插入的扩展名。 */
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
@@ -77,7 +77,7 @@ export async function handlePaste(event) {
 
   // 2. 纯文本：按字面插入。不走 Markdown 解析，否则粘贴网址会被自动转成链接
   if (plainTextRequested) {
-    insertMilkdownText(plain);
+    insertEditorText(plain);
     return;
   }
 
@@ -97,7 +97,7 @@ export async function handlePaste(event) {
   }
 
   // 兜底：纯文本按字面插入
-  insertMilkdownText(plain);
+  insertEditorText(plain);
 }
 
 /** 把拖入的文件路径插入正文；图片按 Markdown 图片插入。 */

@@ -9,10 +9,10 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "build:milkup": "npm --prefix milkup-editor run build:lib",
+    "setup:milkup": "npm --prefix milkup-editor install && npm run build:milkup",
     "icon": "tauri icon"
   },
   "devDependencies": {
-    "@milkdown/kit": "^7.23.1",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^6.1.1",
     "vite": "^8.4.1"

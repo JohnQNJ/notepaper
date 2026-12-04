@@ -1,7 +1,7 @@
-/**
+﻿/**
  * 笔记面板：阅读态渲染、笔记列表、编辑态切换与相关事件。
  *
- * 阅读态用 mdToHtml 生成 HTML 塞进 #preview；编辑态交给 Milkdown 模块，
+ * 阅读态用 mdToHtml 生成 HTML 塞进 #preview；编辑态交给 editor.js（milkup 适配层），
  * 两者通过 hidden 类互斥显示。
  */
 
@@ -11,22 +11,22 @@ import { mdToHtml, renderMath } from "../lib/markdown.js";
 import { copyCode } from "../lib/highlight.js";
 import { defaultHint, flashHint, refreshMeta } from "../lib/hint.js";
 import {
-  enterMilkdownEdit,
-  exitMilkdownEdit,
-  focusMilkdown,
-  insertMilkdownMarkdown,
-  isMilkdownReady,
-  setMilkdownContent,
-} from "./milkdown.js";
+  enterEditor,
+  exitEditor,
+  focusEditor,
+  insertEditorMarkdown,
+  isEditorReady,
+  setEditorContent,
+} from "./editor.js";
 
-/** 把当前笔记渲染到阅读区（编辑态时同步给 Milkdown）。 */
+/** 把当前笔记渲染到阅读区（编辑态时同步给编辑器）。 */
 export function renderNote() {
   const note = activeNote();
 
   if (!note) {
     els.noteTitle.value = "";
     els.preview.innerHTML = '<p class="empty">还没有笔记，点击右上角 ＋ 新建一条。</p>';
-    setMilkdownContent("");
+    setEditorContent("");
     refreshMeta(null);
     els.preview.classList.toggle("hidden", ui.editing);
     els.milkdownEditor.classList.toggle("hidden", !ui.editing);
@@ -38,8 +38,8 @@ export function renderNote() {
     els.noteTitle.value = note.title;
   }
 
-  // 编辑态：内容由 Milkdown 持有，切换笔记时同步过去
-  if (ui.editing && isMilkdownReady()) setMilkdownContent(note.content);
+  // 编辑态：内容由编辑器持有，切换笔记时同步过去
+  if (ui.editing && isEditorReady()) setEditorContent(note.content);
 
   els.preview.innerHTML = note.content.trim()
     ? mdToHtml(note.content)
@@ -97,23 +97,23 @@ export function closeNoteList() {
 /** 切换编辑/阅读态。 */
 export async function setEditing(next, focus) {
   if (ui.editing === next) {
-    if (next && focus) focusMilkdown();
+    if (next && focus) focusEditor();
     return;
   }
-  if (!next) exitMilkdownEdit(); // 退出前把 Milkdown 内容写回 note.content
+  if (!next) exitEditor(); // 退出前把编辑器内容写回 note.content
   ui.editing = next;
   els.preview.classList.toggle("hidden", ui.editing);
   els.milkdownEditor.classList.toggle("hidden", !ui.editing);
   $("#editBtn").classList.toggle("on", ui.editing);
   els.hint.textContent = defaultHint();
   if (ui.editing) {
-    await enterMilkdownEdit(focus);
+    await enterEditor(focus);
   } else {
     renderNote();
   }
 }
 
-/** 粘贴/拖拽前确保处于编辑态（异步等待 Milkdown 就绪）。 */
+/** 粘贴/拖拽前确保处于编辑态（异步等待编辑器就绪）。 */
 export async function ensureEditing() {
   if (!ui.editing) await setEditing(true, false);
 }
@@ -121,7 +121,7 @@ export async function ensureEditing() {
 /** 把一段 Markdown 插入到当前光标处，并可选地提示用户。 */
 export function applyInsertedText(text, hint) {
   if (!activeNote()) return;
-  if (ui.editing && isMilkdownReady()) insertMilkdownMarkdown(text);
+  if (ui.editing && isEditorReady()) insertEditorMarkdown(text);
   if (hint) flashHint(hint);
 }
 

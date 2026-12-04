@@ -32,7 +32,7 @@ export function bindWindowButtons() {
 /** 绑定全局快捷键与退出前保存。 */
 export function bindGlobalKeys() {
   document.addEventListener("keydown", (event) => {
-    // Esc 关闭设置面板（编辑态的 Esc 由 Milkdown 容器处理）
+    // Esc 关闭设置面板（编辑态里的 Esc 由编辑器自己处理）
     if (event.key === "Escape" && ui.settingsOpen) {
       closeSettings();
       return;

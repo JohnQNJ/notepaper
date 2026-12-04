@@ -2,7 +2,7 @@
 /**
  * 笔记面板容器。
  *
- * 正文区（#preview / #milkdown-editor）刻意保持静态：Milkdown 的 ProseMirror
+ * 正文区（#preview / #milkdown-editor）刻意保持静态：编辑器的 ProseMirror
  * 自己管理这块 DOM，模板里不加任何动态绑定，避免框架重渲染把编辑器打碎。
  */
 import { ui } from "../store.js";

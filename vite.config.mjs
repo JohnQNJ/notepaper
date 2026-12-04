@@ -4,7 +4,7 @@
  * - root 指向 src/，与原来的目录结构保持一致
  * - 产物输出到项目根的 dist/，Tauri 通过 frontendDist 加载
  * - dev 服务器固定 1420 端口，供 tauri dev 的 devUrl 使用（支持 HMR）
- * - Vue 只用于界面外壳与面板，Milkdown 编辑器仍是原生模块并按需懒加载
+ * - Vue 只用于界面外壳与面板，编辑器（milkup-editor）按需懒加载
  */
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";

@@ -8,6 +8,12 @@
 // 编辑器主类
 export { MilkupEditor, createMilkupEditor } from "./editor";
 
+// ProseMirror 选区类型：宿主做自定义编辑（例如用 `|a|b|` 建表）时需要
+export { TextSelection, NodeSelection, Selection, Plugin } from "prosemirror-state";
+
+// 装饰：宿主给表格单元格加高亮时需要在原状态上追加插件
+export { Decoration, DecorationSet } from "prosemirror-view";
+
 // Schema
 export { milkupSchema, type MilkupSchema } from "./schema";
 
@@ -148,6 +154,14 @@ export {
   insertLink,
   removeLink,
   insertTable,
+  addRowBefore,
+  addRowAfter,
+  addRowAtEnd,
+  addColumnBefore,
+  addColumnAfter,
+  addColumnAtEnd,
+  deleteRow,
+  deleteColumn,
   insertMathBlock,
   insertContainer,
 } from "./commands";

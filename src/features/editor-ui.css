@@ -129,9 +129,107 @@
   background: var(--line);
 }
 
-/* 源码展开态：等宽字体 + 弱化配色，和正文区分开 */
-.np-source {
+/* ---------------------------------------------------------------- 编辑区排版
+ * milkup 自带 16px 无衬线排版，这里换成宿主的正文样式，保证编辑态和阅读态
+ * 观感一致（否则同一个笔记切换编辑/阅读时字号、字体都会跳变）。
+ */
+.milkdown-editor .milkup-editor {
+  padding: 0;
+  font-family: var(--preview-font);
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: var(--ink);
+}
+
+.milkdown-editor .milkup-editor p {
+  margin: 0 0 9px;
+}
+
+.milkdown-editor .milkup-editor h1,
+.milkdown-editor .milkup-editor h2,
+.milkdown-editor .milkup-editor h3,
+.milkdown-editor .milkup-editor h4 {
+  margin: 16px 0 7px;
+  line-height: 1.4;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.milkdown-editor .milkup-editor h1 {
+  font-size: 20px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+}
+
+.milkdown-editor .milkup-editor h2 {
+  font-size: 17px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.milkdown-editor .milkup-editor h3 {
+  font-size: 15px;
+}
+
+.milkdown-editor .milkup-editor h4 {
+  font-size: 13.5px;
+}
+
+.milkdown-editor .milkup-editor strong {
+  font-weight: 800;
+}
+
+.milkdown-editor .milkup-editor del {
   color: var(--ink-soft);
+}
+
+.milkdown-editor .milkup-editor mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--plum-2) 22%, transparent);
+  color: inherit;
+}
+
+.milkdown-editor .milkup-editor code.milkup-code-inline {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-strong);
+  box-shadow: inset 0 0 0 1px var(--line);
   font-family: var(--mono-font);
-  font-size: 0.94em;
+  font-size: 12.5px;
+}
+
+.milkdown-editor .milkup-editor blockquote {
+  margin: 10px 0;
+  padding: 3px 0 3px 11px;
+  border-left: 3px solid var(--plum-2);
+  color: var(--ink-soft);
+  background: none;
+}
+
+.milkdown-editor .milkup-editor blockquote p {
+  margin: 0;
+}
+
+.milkdown-editor .milkup-editor ul,
+.milkdown-editor .milkup-editor ol {
+  margin: 6px 0 9px;
+  padding-left: 20px;
+}
+
+.milkdown-editor .milkup-editor li {
+  margin: 2px 0;
+}
+
+.milkdown-editor .milkup-editor table {
+  margin: 10px 0;
+  font-size: 12.5px;
+}
+
+/* 光标所在单元格（宿主 decoration 补的类） */
+.milkdown-editor th.np-cell-active,
+.milkdown-editor td.np-cell-active {
+  background-color: color-mix(in srgb, var(--plum) 7%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--plum) 45%, transparent);
+  outline-offset: -1px;
 }
